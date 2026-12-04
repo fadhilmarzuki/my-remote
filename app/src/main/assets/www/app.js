@@ -8,8 +8,8 @@
   const KEY = 'myremote.v1';
 
   // ---------- Simpanan ----------
-  let store = { remotes: [], settings: { repeat: 1, haptic: true, autoMs: 2500 } };
-  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.remotes) store = Object.assign(store, s); } catch (e) { }
+  let store = { remotes: [], settings: { repeat: 1, haptic: true, autoMs: 2500, hub: '', transport: 'auto' } };
+  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.remotes) { const d = store.settings; store = Object.assign(store, s); store.settings = Object.assign(d, s.settings || {}); } } catch (e) { }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { toast('Gagal simpan: ' + e.message); } };
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -19,17 +19,52 @@
   function hasIR() { try { return !!(BR && BR.hasIrEmitter()); } catch (e) { return false; } }
   function vibrate() { if (!store.settings.haptic) return; try { BR ? BR.vibrate(25) : (navigator.vibrate && navigator.vibrate(25)); } catch (e) { } }
 
+  // ---------- HTTP (Hub IR) ----------
+  const pend = {}; let hseq = 0;
+  window.__httpCb = (id, r) => { const f = pend[id]; delete pend[id]; if (f) f(r); };
+  function http(method, url, body, timeout) {
+    return new Promise(res => {
+      if (BR && BR.http) { const id = 'h' + (++hseq); pend[id] = res; BR.http(id, method, url, body || '', timeout || 5000); return; }
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeout || 5000);
+      fetch(url, { method, body: body || undefined, signal: ctl.signal }).then(r => r.text()).then(b => res({ ok: true, body: b }))
+        .catch(e => res({ ok: false, error: e.name === 'AbortError' ? 'Tamat masa' : e.message })).finally(() => clearTimeout(t));
+    });
+  }
+  function findHub() {
+    return new Promise(res => { if (BR && BR.findHub) { const id = 'f' + (++hseq); pend[id] = res; BR.findHub(id); } else res({ ok: false, error: 'Carian automatik hanya dalam app Android' }); });
+  }
+  const hubUrl = () => { let u = (store.settings.hub || '').trim(); if (!u) return ''; if (!/^https?:\/\//.test(u)) u = 'http://' + u; return u.replace(/\/+$/, ''); };
+  function useHub() { const t = store.settings.transport || 'auto'; if (t === 'hub') return !!hubUrl(); if (t === 'phone') return false; return !hasIR() && !!hubUrl(); }
+  async function hubJSON(path, method, body, timeout) {
+    const u = hubUrl(); if (!u) return { ok: false, error: 'Hub IR belum ditetapkan' };
+    const r = await http(method || 'GET', u + path, body, timeout);
+    if (!r.ok) return { ok: false, error: 'Hub tidak dapat dihubungi: ' + r.error };
+    try { return JSON.parse(r.body); } catch (e) { return { ok: false, error: 'Jawapan Hub tidak sah' }; }
+  }
+  // Rakam satu isyarat melalui Hub -> [nama, frekuensi, data]
+  async function learn(name, ms) {
+    const r = await hubJSON('/learn?timeout=' + (ms || 10000), 'GET', null, (ms || 10000) + 5000);
+    if (!r.ok) return { error: r.error || 'Gagal' };
+    return { sig: [name, r.freq || 38000, r.data], proto: r.protocol, value: r.value };
+  }
+
   function send(sig, el) {
     let e;
     try { e = IRCodec.encodeButton(sig); } catch (err) { toast(err.message); return false; }
     vibrate();
     if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 180); }
-    if (BR) {
+    if (useHub()) {
+      hubJSON('/send', 'POST', JSON.stringify({ freq: e.freq, data: e.pattern }), 4000).then(r => { if (!r.ok) toast(r.error || 'Hub gagal hantar', 3000); });
+      return true;
+    }
+    if (BR && hasIR()) {
       const reps = Math.max(1, store.settings.repeat | 0);
       for (let i = 0; i < reps; i++) {
         const r = BR.transmit(e.freq, e.pattern.join(','));
         if (r !== 'ok') { toast(r, 3000); return false; }
       }
+    } else if (BR) {
+      toast('Telefon ini tiada pemancar IR. Tetapkan Hub IR di menu ⋮ → Hub IR.', 3500); return false;
     } else {
       const p = typeof sig[1] === 'number' ? 'RAW' : sig[1];
       toast(`Demo (tiada IR): ${p} · ${Math.round(e.freq / 1000)} kHz · ${e.pattern.length} denyut`);
@@ -142,12 +177,13 @@
   function viewHome() {
     setTitle('My Remote');
     menuFn = () => options('Menu', [
+      { label: '📡 Hub IR (WiFi)', fn: () => go(viewHub) },
       { label: '💾 Sandaran & pulih', fn: () => go(viewBackup) },
       { label: '⚙️ Tetapan', fn: () => go(viewSettings) },
       { label: 'ℹ️ Tentang app', fn: () => go(viewAbout) },
     ]);
     const ir = hasIR();
-    let h = `<div class="row" style="margin-bottom:12px"><span class="status ${ir ? 'on' : 'off'}">${ir ? '● Pemancar IR dikesan' : (BR ? '● Tiada pemancar IR' : '● Mod demo (pelayar)')}</span></div>`;
+    let h = `<div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:6px"><span class="status ${ir ? 'on' : 'off'}">${ir ? '● Pemancar IR dikesan' : (BR ? '● Tiada pemancar IR' : '● Mod demo (pelayar)')}</span>${hubUrl() ? `<span class="status on">● Hub IR${useHub() ? ' (aktif)' : ''}</span>` : ''}</div>`;
     if (!store.remotes.length) {
       h += `<div class="empty"><div class="ic">📡</div><p><b>Belum ada alat kawalan.</b><br>Tekan <b>＋ Tambah alat</b> untuk pilih peranti dan jenama, kemudian uji isyarat satu persatu.</p></div>`;
     } else {
@@ -155,7 +191,7 @@
     }
     h += `<button class="fab" id="add">＋ Tambah alat</button>`;
     V.innerHTML = h;
-    V.querySelectorAll('.item').forEach(el => el.onclick = () => go(viewRemote, store.remotes[+el.dataset.i].id));
+    V.querySelectorAll('.item').forEach(el => el.onclick = () => { const r = store.remotes[+el.dataset.i]; go(r.kind === 'bt' ? viewBt : viewRemote, r.id); });
     $('#add').onclick = () => go(viewCategories);
   }
 
@@ -165,10 +201,16 @@
     const idx = await loadIndex();
     const main = idx.categories.slice(0, 18), more = idx.categories.slice(18);
     const tile = c => `<div class="tile" data-c="${c.id}"><span class="ic">${c.icon}</span><b>${esc(c.label)}</b><div class="muted">${c.brands.length} jenama</div></div>`;
-    V.innerHTML = `<div class="grid">${main.map(tile).join('')}</div>
+    V.innerHTML = `<div class="grid" style="margin-bottom:12px"><div class="tile" id="rec" style="border-color:var(--pri)"><span class="ic">🎙️</span><b>Rakam remote sendiri</b><div class="muted">Guna Hub IR</div></div><div class="tile" id="btr" style="border-color:var(--pri)"><span class="ic">🎮</span><b>Remote Bluetooth</b><div class="muted">Android TV / TV box</div></div></div>
+      <h3 class="muted" style="margin:6px 0 10px">Pilih daripada pangkalan data</h3><div class="grid">${main.map(tile).join('')}</div>
       <h3 class="muted" style="margin:20px 0 10px">Lain-lain jenis</h3><div class="grid">${more.map(tile).join('')}</div>
       <p class="muted" style="margin-top:16px">Data kod IR: ${esc(idx.source)} · ${esc(idx.generated)}</p>`;
-    V.querySelectorAll('.tile').forEach(t => t.onclick = () => go(viewBrands, t.dataset.c));
+    V.querySelectorAll('.tile[data-c]').forEach(t => t.onclick = () => go(viewBrands, t.dataset.c));
+    $('#rec').onclick = newRecorded;
+    $('#btr').onclick = () => ask('Nama remote Bluetooth', 'TV Box', name => {
+      const r = { id: uid(), kind: 'bt', name, icon: '🎮', brand: 'Bluetooth', model: 'Remote HID', addr: null, created: Date.now() };
+      store.remotes.push(r); save(); stack.length = 0; go(viewHome); go(viewBt, r.id);
+    }, ['TV Box', 'Android TV', 'Astro Ulti', 'Mi Box']);
   }
 
   async function viewBrands(cid) {
@@ -278,6 +320,7 @@
     menuFn = () => options(r.name, [
       { label: editMode ? '✓ Selesai edit butang' : '✎ Edit butang', fn: () => { editMode = !editMode; rerender(); } },
       { label: '＋ Tambah butang baharu', fn: () => addButton(r) },
+      { label: '🎙 Rakam butang berturut-turut (Hub)', fn: () => go(viewLearnBatch, r.id, r.tpl || tplFor(r.cat), 0) },
       { label: '✏️ Namakan semula alat', fn: () => ask('Nama alat kawalan', r.name, v => { r.name = v; save(); rerender(); }) },
       { label: '🔁 Cuba set kod lain (jenama sama)', fn: () => retrySets(r) },
       { label: '🗑 Padam alat ini', danger: true, fn: () => confirmBox('Padam alat?', `"${r.name}" akan dipadam.`, 'Padam', () => { store.remotes = store.remotes.filter(x => x !== r); save(); home(); }) },
@@ -318,7 +361,8 @@
     // Lain-lain
     const rest = r.buttons.map((b, i) => i).filter(i => !used.has(i));
     if (rest.length) h += `<div class="sect"><h3>${pw.length || tu >= 0 || vu >= 0 ? 'Butang lain' : 'Butang'}</h3><div class="keys">${rest.map(i => key(i)).join('')}</div></div>`;
-    if (editMode) h += `<button class="btn block" id="addb" style="margin-top:6px">＋ Tambah butang baharu</button>`;
+    if (!r.buttons.length) h += `<div class="empty"><div class="ic">🎙️</div><p>Belum ada butang. Rakam butang dari remote asal menggunakan Hub IR.</p><button class="btn pri" id="recb">Mula rakam butang</button></div>`;
+    if (editMode || !r.buttons.length) h += `<button class="btn block" id="addb" style="margin-top:6px">＋ Tambah butang baharu</button>`;
     h += `<p class="muted" style="margin-top:18px">${esc(r.brand)} · ${esc(r.model || '')} · ${r.buttons.length} butang<br>Tekan lama butang untuk edit.</p>`;
     V.innerHTML = `<div class="remote">${h}</div>`;
     V.querySelectorAll('.key[data-i]').forEach(el => {
@@ -331,13 +375,14 @@
     });
     const d = $('#done'); if (d) d.onclick = e => { e.preventDefault(); editMode = false; rerender(); };
     const ab = $('#addb'); if (ab) ab.onclick = () => addButton(r);
+    const rb = $('#recb'); if (rb) rb.onclick = () => go(viewLearnBatch, r.id, r.tpl || tplFor(r.cat), 0);
   }
 
   function keyMenu(r, i) {
     const b = r.buttons[i];
     options(`Butang "${pretty(b.n)}"`, [
       { label: '▶ Uji hantar', fn: () => send(b.s) },
-      { label: '📡 Tetapkan isyarat lain', fn: () => go(viewAssign, r.id, i, null, 'brand') },
+      { label: '📡 Tetapkan isyarat lain', fn: () => go(viewAssign, r.id, i, null, hubUrl() ? 'learn' : (r.bid ? 'brand' : 'all')) },
       { label: '✏️ Namakan semula', fn: () => ask('Nama butang', b.n, v => { b.n = v; save(); rerender(); }, quickNames(r)) },
       { label: '⧉ Gandakan butang', fn: () => { r.buttons.splice(i + 1, 0, { n: b.n + ' 2', s: b.s }); save(); rerender(); } },
       { label: `ℹ️ ${sigLabel(b.s)}`, fn: () => { } },
@@ -351,9 +396,10 @@
           : ['Power', 'Vol+', 'Vol-', 'Mute', 'Ch+', 'Ch-', 'Up', 'Down', 'Left', 'Right', 'OK', 'Back', 'Home', 'Menu', 'Input', 'Netflix', 'YouTube'];
   }
   function addButton(r) {
-    ask('Nama butang baharu', '', name => go(viewAssign, r.id, -1, name, 'brand'), quickNames(r));
+    ask('Nama butang baharu', '', name => go(viewAssign, r.id, -1, name, hubUrl() ? 'learn' : (r.bid ? 'brand' : 'all')), quickNames(r));
   }
   async function retrySets(r) {
+    if (!r.bid) { toast('Alat ini dirakam sendiri — tiada set kod jenama.'); return; }
     try {
       const data = await getJSON(`db/${r.cat}/${r.bid}.json`);
       const si = Math.max(0, data.sets.findIndex(s => s.id === r.setId));
@@ -372,10 +418,31 @@
       if (bi >= 0) r.buttons[bi].s = sig; else r.buttons.push({ n: target, s: sig });
       save(); toast('Isyarat disimpan ✓'); stopAuto(); goBack();
     };
-    const tabs = `<div class="tabs"><button data-t="brand" class="${tab === 'brand' ? 'act' : ''}">Kod jenama ini</button><button data-t="scan" class="${tab === 'scan' ? 'act' : ''}">Imbas kod</button><button data-t="all" class="${tab === 'all' ? 'act' : ''}">Jenama lain</button></div>`;
+    const tabs = `<div class="tabs"><button data-t="learn" class="${tab === 'learn' ? 'act' : ''}">🎙 Rakam</button>${r.bid ? `<button data-t="brand" class="${tab === 'brand' ? 'act' : ''}">Kod jenama ini</button>` : ''}<button data-t="scan" class="${tab === 'scan' ? 'act' : ''}">Imbas kod</button><button data-t="all" class="${tab === 'all' ? 'act' : ''}">Jenama lain</button></div>`;
     const bindTabs = () => V.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { stopAuto(); stack[stack.length - 1][1] = [rid, bi, newName, b.dataset.t]; viewAssign(rid, bi, newName, b.dataset.t); });
     stack[stack.length - 1][1] = [rid, bi, newName, tab, page];
 
+    if (tab === 'learn') {
+      if (!hubUrl()) {
+        V.innerHTML = tabs + `<div class="card"><b>Hub IR belum ditetapkan</b><p class="muted">Untuk merakam isyarat dari remote asal (atau dari telefon lain yang ada IR), anda perlu My Remote Hub (ESP32 + penerima IR) pada WiFi yang sama.</p><button class="btn pri block" id="gohub">Tetapkan Hub IR</button></div>`;
+        bindTabs(); $('#gohub').onclick = () => go(viewHub); return;
+      }
+      const L = viewAssign.lastLearn && viewAssign.lastLearn.rid === rid ? viewAssign.lastLearn : null;
+      V.innerHTML = tabs + `<div class="card"><div class="hint">1. Tekan <b>Mula rakam</b>.<br>2. Halakan remote asal ke Hub (jarak 5–30 cm).<br>3. Tekan butang <b>${esc(pretty(target))}</b> pada remote sekali.</div>
+        <button class="btn pri block big" id="lrn">🎙 Mula rakam (10 s)</button><div id="lst" class="muted" style="margin-top:10px;text-align:center">${L ? `Dirakam: <b>${esc(L.proto || 'RAW')}</b> ${esc(L.value || '')} · ${L.sig[2].length} denyut` : ''}</div>
+        ${L ? `<div class="row" style="margin-top:10px"><button class="btn grow" id="ltx">▶ Uji hantar</button><button class="btn ok grow" id="luse">✓ Simpan</button></div>` : ''}</div>`;
+      bindTabs();
+      $('#lrn').onclick = async () => {
+        const b = $('#lrn'); b.disabled = true; b.textContent = '⏳ Menunggu isyarat… tekan butang remote sekarang'; vibrate();
+        const res = await learn(target, 10000);
+        if (res.error) { toast(res.error, 3000); viewAssign.lastLearn = null; }
+        else { viewAssign.lastLearn = Object.assign({ rid }, res); vibrate(); toast('Isyarat dirakam ✓'); }
+        viewAssign(rid, bi, newName, 'learn');
+      };
+      const lt = $('#ltx'); if (lt) lt.onclick = e => send(L.sig, e.target);
+      const lu = $('#luse'); if (lu) lu.onclick = () => { viewAssign.lastLearn = null; commit(L.sig); };
+      return;
+    }
     if (tab === 'brand' || tab === 'all') {
       let cands = [];
       const want = canon(target), wl = String(target).toLowerCase().replace(/[_\s]/g, '');
@@ -442,6 +509,172 @@
       const step = () => { send(sig(), $('#tx')); const n = nextFree(st.cmd, 1); if (n === st.cmd) { stopAuto(); toast('Imbasan tamat'); viewAssign(rid, bi, newName, 'scan'); return; } st.cmd = n; const keep = autoT; autoT = null; viewAssign(rid, bi, newName, 'scan'); autoT = keep; $('#auto').textContent = '⏸ Berhenti'; };
       autoT = setInterval(step, Math.max(1200, store.settings.autoMs)); step();
     };
+  }
+
+  // ---------- Rakam remote sendiri ----------
+  const TEMPLATES = {
+    decoder: { label: 'Dekoder Njoi / Astro', icon: '📡', cat: 'cable_boxes', keys: ['Power', 'TV', 'Mute', 'Vol+', 'Vol-', 'Ch+', 'Ch-', 'List', 'Menu', 'Up', 'Down', 'Left', 'Right', 'OK', 'Back', 'Exit', 'Info', 'Guide', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'Favourite', 'Red', 'Green', 'Yellow', 'Blue'] },
+    tv: { label: 'TV', icon: '📺', cat: 'tvs', keys: ['Power', 'Input', 'Vol+', 'Vol-', 'Mute', 'Ch+', 'Ch-', 'Up', 'Down', 'Left', 'Right', 'OK', 'Back', 'Home', 'Menu', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] },
+    tvbox: { label: 'TV box', icon: '📦', cat: 'streaming_devices', keys: ['Power', 'Home', 'Back', 'Menu', 'Up', 'Down', 'Left', 'Right', 'OK', 'Vol+', 'Vol-', 'Mute', 'Play'] },
+    ac: { label: 'Penghawa dingin', icon: '❄️', cat: 'acs', keys: ['Power', 'Off', 'Temp+', 'Temp-', 'Mode', 'Fan', 'Swing', 'Sleep', 'Timer', 'Cool_24', 'Cool_26'] },
+    fan: { label: 'Kipas', icon: '🌀', cat: 'fans', keys: ['Power', 'Speed', 'Swing', 'Timer', 'Mode', 'Light'] },
+    light: { label: 'Lampu', icon: '💡', cat: 'led_lighting', keys: ['On', 'Off', 'Brighter', 'Dimmer', 'Warm', 'Cool', 'Night'] },
+    other: { label: 'Lain-lain', icon: '🔧', cat: 'miscellaneous', keys: ['Power'] },
+  };
+  const tplFor = cat => (Object.entries(TEMPLATES).find(([k, t]) => t.cat === cat) || ['other'])[0];
+  function newRecorded() {
+    options('Jenis peranti untuk dirakam', Object.entries(TEMPLATES).map(([k, t]) => ({
+      label: `${t.icon} ${t.label}`, fn: () => ask('Nama alat kawalan', t.label === 'Dekoder Njoi / Astro' ? 'Njoi' : t.label, name => {
+        const r = { id: uid(), name, cat: t.cat, icon: t.icon, brand: 'Rakaman sendiri', bid: null, setId: null, model: t.label, tpl: k, buttons: [], created: Date.now() };
+        store.remotes.push(r); save(); stack.length = 0; go(viewHome); go(viewRemote, r.id);
+        if (hubUrl()) go(viewLearnBatch, r.id, k, 0); else { toast('Tetapkan Hub IR dahulu untuk merakam', 3000); go(viewHub); }
+      }, k === 'decoder' ? ['Njoi', 'Astro', 'Dekoder ruang tamu'] : null)
+    })));
+  }
+
+  // Rakam butang satu demi satu mengikut templat
+  async function viewLearnBatch(rid, tpl, idx) {
+    const r = findRemote(rid); if (!r) return home();
+    const keys = (TEMPLATES[tpl] || TEMPLATES.other).keys.slice();
+    for (const b of r.buttons) if (!keys.includes(b.n)) keys.push(b.n);
+    idx = Math.max(0, Math.min(idx, keys.length));
+    stack[stack.length - 1][1] = [rid, tpl, idx];
+    setTitle('Rakam: ' + r.name); menuFn = null;
+    const has = n => r.buttons.some(b => b.n === n);
+    const done = keys.filter(has).length;
+    if (!hubUrl()) { V.innerHTML = `<div class="card"><b>Hub IR belum ditetapkan</b><p class="muted">Rakaman memerlukan My Remote Hub pada WiFi yang sama.</p><button class="btn pri block" id="gohub">Tetapkan Hub IR</button></div>`; $('#gohub').onclick = () => go(viewHub); return; }
+    const cur = keys[idx];
+    V.innerHTML = `<div class="card">
+      ${cur !== undefined ? `<div class="muted">Butang ${idx + 1} / ${keys.length} · ${done} dirakam</div>
+      <div style="font-size:34px;font-weight:800;text-align:center;margin:10px 0">${esc(pretty(cur))}${has(cur) ? ' <span style="color:var(--ok)">✓</span>' : ''}</div>
+      <div class="progress"><i style="width:${(done / keys.length) * 100}%"></i></div>
+      <div class="hint">Halakan remote asal (atau telefon lain yang boleh kawal peranti ini) ke Hub, tekan <b>Rakam</b>, kemudian tekan butang <b>${esc(pretty(cur))}</b> sekali.</div>
+      <button class="btn pri block big" id="rec">🎙 Rakam "${esc(pretty(cur))}"</button>
+      <div class="row" style="margin-top:10px"><button class="btn grow" id="prev" ${idx === 0 ? 'disabled' : ''}>← Sebelum</button>${has(cur) ? '<button class="btn grow" id="test">▶ Uji</button>' : ''}<button class="btn grow" id="skip">Langkau →</button></div>`
+        : `<div style="text-align:center;padding:10px"><div style="font-size:44px">✅</div><b>Selesai</b><p class="muted">${done} butang dirakam.</p></div>`}
+      </div>
+      <div class="row"><button class="btn grow" id="addk">＋ Butang lain</button><button class="btn ok grow" id="fin">Selesai</button></div>
+      <div class="chips" style="margin-top:12px">${keys.map((k, i) => `<button class="chip ${i === idx ? 'sel' : ''}" data-k="${i}">${has(k) ? '✓ ' : ''}${esc(pretty(k))}</button>`).join('')}</div>`;
+    V.querySelectorAll('[data-k]').forEach(c => c.onclick = () => viewLearnBatch(rid, tpl, +c.dataset.k));
+    $('#fin').onclick = () => { editMode = false; goBack(); };
+    $('#addk').onclick = () => ask('Nama butang', '', n => go(viewAssign, rid, -1, n, 'learn'), quickNames(r));
+    if (cur === undefined) return;
+    $('#prev').onclick = () => viewLearnBatch(rid, tpl, idx - 1);
+    $('#skip').onclick = () => viewLearnBatch(rid, tpl, idx + 1);
+    const t = $('#test'); if (t) t.onclick = e => send(r.buttons.find(b => b.n === cur).s, e.target);
+    $('#rec').onclick = async () => {
+      const b = $('#rec'); b.disabled = true; b.textContent = '⏳ Tekan butang remote sekarang…'; vibrate();
+      const res = await learn(cur, 10000);
+      if (res.error) { toast(res.error, 3000); viewLearnBatch(rid, tpl, idx); return; }
+      const ex = r.buttons.find(x => x.n === cur);
+      if (ex) ex.s = res.sig; else r.buttons.push({ n: cur, s: res.sig });
+      save(); vibrate(); toast(`"${pretty(cur)}" dirakam ✓ (${res.proto || 'RAW'})`);
+      // pergi ke butang seterusnya yang belum dirakam
+      let n = idx + 1; while (n < keys.length && has(keys[n])) n++;
+      viewLearnBatch(rid, tpl, n);
+    };
+  }
+
+  // ---------- Hub IR ----------
+  async function viewHub() {
+    setTitle('Hub IR (WiFi)'); menuFn = null;
+    const s = store.settings;
+    V.innerHTML = `<div class="card"><b>Alamat Hub</b>
+      <input type="text" id="hu" placeholder="cth: 192.168.1.50" value="${esc(s.hub || '')}" inputmode="url" style="margin-top:8px">
+      <div class="row" style="margin-top:10px"><button class="btn grow" id="find">🔍 Cari automatik</button><button class="btn pri grow" id="test">Simpan & uji</button></div>
+      <div id="hs" class="muted" style="margin-top:10px"></div></div>
+      <div class="card"><b>Hantar isyarat melalui</b><div class="chips" style="margin-top:8px">
+        ${[['auto', 'Auto'], ['phone', 'IR telefon'], ['hub', 'Hub IR']].map(([k, l]) => `<button class="chip ${s.transport === k ? 'sel' : ''}" data-tr="${k}">${l}</button>`).join('')}</div>
+        <p class="muted">Auto: guna IR telefon jika ada; jika tiada, guna Hub. Pilih "Hub IR" jika peranti jauh dari telefon atau di bilik lain.</p></div>
+      <div class="card"><b>Cara bina Hub (≈RM20–35)</b>
+        <ol style="padding-left:20px;margin:8px 0">
+          <li>Papan <b>ESP32 DevKit</b>, penerima IR <b>VS1838B</b> (atau modul KY-022), LED IR 940nm (atau modul KY-005), wayar jumper.</li>
+          <li>Sambung: penerima OUT → GPIO14, VCC → 3V3, GND → GND. LED IR (melalui transistor S8050 + perintang 47–100Ω) → GPIO4.</li>
+          <li>Pasang firmware <b>MyRemoteHub.ino</b> (folder <span class="mono">hub/</span> dalam repo) melalui Arduino IDE dengan pustaka <b>IRremoteESP8266</b>.</li>
+          <li>Sambung telefon ke WiFi <b>MyRemote-Hub</b> (kata laluan <span class="mono">myremote</span>), buka <span class="mono">192.168.4.1</span>, masukkan WiFi rumah.</li>
+          <li>Kembali ke WiFi rumah, tekan <b>Cari automatik</b> di atas.</li>
+        </ol></div>`;
+    const hs = $('#hs');
+    V.querySelectorAll('[data-tr]').forEach(c => c.onclick = () => { s.transport = c.dataset.tr; save(); viewHub(); });
+    $('#test').onclick = async () => {
+      s.hub = $('#hu').value.trim(); save();
+      if (!s.hub) { hs.textContent = 'Alamat Hub dikosongkan.'; return; }
+      hs.textContent = 'Menghubungi Hub…';
+      const r = await hubJSON('/info', 'GET', null, 4000);
+      hs.innerHTML = r.ok === false ? `<span style="color:var(--bad)">✗ ${esc(r.error)}</span>` : `<span style="color:var(--ok)">✓ Disambung: ${esc(r.name)} v${esc(r.version)} · IP ${esc(r.ip)} · isyarat WiFi ${esc(r.rssi)} dBm</span>`;
+    };
+    $('#find').onclick = async () => {
+      hs.textContent = 'Mengimbas rangkaian WiFi (≈10 s)…';
+      const r = await findHub();
+      if (!r.ok) { hs.innerHTML = `<span style="color:var(--bad)">${esc(r.error)}</span>`; return; }
+      if (!r.hubs.length) { hs.innerHTML = `Tiada Hub dijumpai${r.myIp ? ' dalam rangkaian ' + esc(r.myIp.replace(/\.\d+$/, '.x')) : ''}. Pastikan Hub dan telefon pada WiFi yang sama.`; return; }
+      $('#hu').value = r.hubs[0]; $('#test').click();
+    };
+  }
+
+  // ---------- Remote Bluetooth ----------
+  let btState = null, btAutoTried = null;
+  window.__btEvent = st => {
+    btState = st;
+    const top = stack[stack.length - 1];
+    if (top && top[0] === viewBt) {
+      const r = findRemote(top[1][0]);
+      if (r && st.state === 'sedia' && r.addr && btAutoTried !== r.addr) { btAutoTried = r.addr; BR.btConnect(r.addr); }
+      if (st.state === 'disambung' && r && st.hostAddr && r.addr !== st.hostAddr) { r.addr = st.hostAddr; save(); }
+      drawBtStatus(r);
+    }
+  };
+  const BTSTATE = { mula: 'Memulakan…', bt_off: 'Bluetooth dimatikan', sedia: 'Sedia — belum disambung', menyambung: 'Menyambung…', disambung: 'Disambung', terputus: 'Terputus', tidak_berdaftar: 'Tidak berdaftar', ralat: 'Ralat' };
+  function drawBtStatus(r) {
+    const el = $('#bts'); if (!el) return;
+    const st = btState || { state: BR ? 'mula' : 'demo', devices: [] };
+    const conn = st.state === 'disambung';
+    el.innerHTML = `<div class="row"><span class="status ${conn ? 'on' : 'off'}">● ${esc(BTSTATE[st.state] || (BR ? st.state : 'Mod demo (pelayar)'))}</span><span class="grow"></span>${conn ? `<button class="btn sm" id="btdc">Putus</button>` : ''}</div>
+      ${conn ? `<div class="muted" style="margin-top:6px">Peranti: <b>${esc(st.host)}</b></div>` : ''}
+      ${st.error ? `<div style="color:var(--bad);margin-top:6px">${esc(st.error)}</div>` : ''}
+      ${!conn && BR ? `<div class="hint">Kali pertama: tekan <b>Boleh dijumpai</b>, kemudian pada TV box pergi ke <b>Tetapan → Alat kawalan & aksesori → Tambah aksesori</b> dan pilih telefon ini. Selepas itu, pilih peranti di senarai di bawah untuk sambung semula.</div>
+        <button class="btn block" id="btdisc">📶 Jadikan telefon boleh dijumpai (2 minit)</button>
+        <div class="list" style="margin-top:10px">${(st.devices || []).map(d => `<div class="item" data-a="${esc(d.addr)}"><div class="grow"><b>${esc(d.name)}</b><div class="muted mono">${esc(d.addr)}</div></div>${r && r.addr === d.addr ? '<span class="badge">disimpan</span>' : ''}<button class="btn sm pri">Sambung</button></div>`).join('') || '<div class="item muted">Tiada peranti berpasangan.</div>'}</div>` : ''}`;
+    const dc = $('#btdc'); if (dc) dc.onclick = () => BR.btDisconnect();
+    const ds = $('#btdisc'); if (ds) ds.onclick = () => BR.btDiscoverable();
+    el.querySelectorAll('[data-a]').forEach(it => it.onclick = () => { r.addr = it.dataset.a; save(); BR.btConnect(r.addr); });
+  }
+  const BTK = { // [jenis, kod]: k = papan kekunci, c = consumer control
+    power: ['c', 0x30], home: ['c', 0x223], back: ['c', 0x224], menu: ['c', 0x40],
+    up: ['k', 0x52], down: ['k', 0x51], left: ['k', 0x50], right: ['k', 0x4F], ok: ['k', 0x28],
+    vol_up: ['c', 0xE9], vol_dn: ['c', 0xEA], mute: ['c', 0xE2], play: ['c', 0xCD], rew: ['c', 0xB4], ff: ['c', 0xB3],
+    ch_up: ['c', 0x9C], ch_dn: ['c', 0x9D], search: ['c', 0x221],
+  };
+  function btPress(k, el) {
+    const m = BTK[k] || (/^n\d$/.test(k) ? ['k', k === 'n0' ? 0x27 : 0x1E + (+k[1] - 1)] : null);
+    if (!m) return;
+    vibrate(); if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 180); }
+    if (!BR) { toast(`Demo: Bluetooth ${m[0] === 'k' ? 'kekunci' : 'media'} 0x${m[1].toString(16)}`); return; }
+    const ok = m[0] === 'k' ? BR.btKey(m[1], 0) : BR.btConsumer(m[1]);
+    if (!ok) toast('Belum disambung ke peranti Bluetooth');
+  }
+  function viewBt(id) {
+    const r = findRemote(id); if (!r) return home();
+    setTitle(r.name);
+    menuFn = () => options(r.name, [
+      { label: '✏️ Namakan semula', fn: () => ask('Nama', r.name, v => { r.name = v; save(); rerender(); }) },
+      { label: '🗑 Padam remote ini', danger: true, fn: () => confirmBox('Padam?', `"${r.name}" akan dipadam.`, 'Padam', () => { store.remotes = store.remotes.filter(x => x !== r); save(); home(); }) },
+    ]);
+    const K = (k, lab, cls) => `<button class="key ${cls || ''}" data-bk="${k}">${lab}</button>`;
+    V.innerHTML = `<div class="card" id="bts"></div>
+      <div class="remote">
+        <div class="keys">${K('power', '<span class="i">⏻</span><span>Kuasa</span>', 'power')}${K('home', '<span class="i">⌂</span><span>Utama</span>')}${K('back', '<span class="i">↩</span><span>Kembali</span>')}</div>
+        <div class="dpad"><span></span>${K('up', '▲')}<span></span>${K('left', '◀')}${K('ok', 'OK', 'ok')}${K('right', '▶')}<span></span>${K('down', '▼')}<span></span></div>
+        <div class="keys">${K('vol_up', '<span class="i">🔊</span><span>Vol +</span>')}${K('mute', '<span class="i">🔇</span><span>Senyap</span>')}${K('ch_up', '<span>Ch +</span>')}${K('vol_dn', '<span class="i">🔉</span><span>Vol −</span>')}${K('menu', '<span class="i">☰</span><span>Menu</span>')}${K('ch_dn', '<span>Ch −</span>')}</div>
+        <div class="keys">${K('rew', '⏪')}${K('play', '⏯')}${K('ff', '⏩')}</div>
+        <div class="sect"><h3>Nombor</h3><div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => K('n' + n, n)).join('')}<span></span>${K('n0', '0')}<span></span></div></div>
+        <div class="card"><b>Taip teks</b> <span class="muted">(untuk carian / log masuk)</span><div class="row" style="margin-top:8px"><input type="text" id="btt" placeholder="Taip di sini…"><button class="btn pri" id="bttx">Hantar</button></div></div>
+      </div>`;
+    V.querySelectorAll('[data-bk]').forEach(b => b.onclick = () => btPress(b.dataset.bk, b));
+    $('#bttx').onclick = () => { const t = $('#btt').value; if (!t) return; if (BR) BR.btText(t); else toast('Demo: taip "' + t + '"'); $('#btt').value = ''; };
+    btAutoTried = null;
+    drawBtStatus(r);
+    if (BR) { try { btState = JSON.parse(BR.btStatus()); } catch (e) { } drawBtStatus(r); BR.btInit(); }
   }
 
   // ---------- Sandaran ----------

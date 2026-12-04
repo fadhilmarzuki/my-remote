@@ -14,12 +14,33 @@ Alat kawalan jauh inframerah (IR) untuk telefon Android yang ada **pemancar IR (
    - namakan semula, gandakan atau padam butang.
 5. ⋮ → **Sandaran & pulih** untuk eksport/import alat kawalan.
 
+## Hub IR (pilihan) — rakam & hantar melalui WiFi
+Untuk peranti yang tiada dalam pangkalan data (contohnya dekoder **Njoi / Astro**), atau telefon yang tiada IR blaster.
+
+| Komponen | Sambungan |
+|---|---|
+| ESP32 DevKit | — |
+| Penerima IR VS1838B / KY-022 | OUT → GPIO14, VCC → 3V3, GND → GND |
+| LED IR 940nm (+ transistor S8050, perintang 47–100Ω) / KY-005 | → GPIO4 |
+
+1. Buka `hub/MyRemoteHub/MyRemoteHub.ino` dalam Arduino IDE, pasang pustaka **IRremoteESP8266**, pilih papan *ESP32 Dev Module*, muat naik.
+2. Sambung telefon ke WiFi **MyRemote-Hub** (kata laluan `myremote`), buka `192.168.4.1`, masukkan WiFi rumah.
+3. Dalam app: ⋮ → **Hub IR** → **Cari automatik**.
+4. ＋ Tambah alat → **Rakam remote sendiri** → pilih templat (cth. *Dekoder Njoi / Astro*) → rakam butang satu demi satu.
+
+Hub juga boleh merakam isyarat daripada telefon lain yang sudah boleh mengawal peranti itu (cth. Honor AI Space).
+
+## Remote Bluetooth
+＋ Tambah alat → **Remote Bluetooth**: telefon menjadi remote/papan kekunci Bluetooth untuk Android TV / TV box. Bergantung pada sokongan "Bluetooth HID Device" telefon.
+
 ## Struktur
 | Laluan | Kandungan |
 |---|---|
 | `app/src/main/assets/www/` | UI (HTML/JS). `ir.js` = pengekod protokol IR, `app.js` = logik app |
 | `app/src/main/assets/www/db/` | Pangkalan data kod IR (dijana daripada Flipper-IRDB, CC0) |
 | `app/src/main/java/.../MainActivity.java` | WebView + jambatan `AndroidIR` ke `ConsumerIrManager` |
+| `app/src/main/java/.../BtRemote.java` | Mod remote Bluetooth (HID papan kekunci + media) |
+| `hub/MyRemoteHub/` | Firmware Hub IR ESP32 |
 | `tools/build-db.mjs` | Penukar Flipper-IRDB → JSON |
 | `tools/test-encoders.mjs` | Ujian pengekod (NEC, Samsung, Sony, Panasonic, RC5/RC6, …) |
 

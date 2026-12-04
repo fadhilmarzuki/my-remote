@@ -1,0 +1,29 @@
+name: Compile firmware Hub
+
+on:
+  push:
+    branches: [main]
+    paths: ['hub/**', '.github/workflows/hub.yml']
+  workflow_dispatch:
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Pasang teras ESP32 & pustaka
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli lib install IRremoteESP8266
+      - name: Compile
+        run: arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir out hub/MyRemoteHub
+      - name: Senarai output
+        run: ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyRemoteHub-firmware
+          path: out/*.bin
