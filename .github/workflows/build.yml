@@ -34,7 +34,9 @@ jobs:
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          P=$(printf '%s' "$KEYSTORE_PASS" | tr -d '[:space:]')
+          # Terima sama ada kod 24 aksara sahaja, atau seluruh kandungan fail arahan yang ditampal
+          P=$(printf '%s\n' "$KEYSTORE_PASS" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -E '^[A-Za-z0-9]{24}$' | head -1)
+          [ -z "$P" ] && P=$(printf '%s' "$KEYSTORE_PASS" | tr -d '[:space:]')
           if [ -z "$P" ]; then echo "::error::Rahsia KEYSTORE_PASS belum ditetapkan (Settings > Secrets and variables > Actions)"; exit 1; fi
           echo "::add-mask::$P"
           echo "Panjang rahsia: ${#P} aksara (dijangka 24)"
