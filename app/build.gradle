@@ -17,9 +17,9 @@ android {
         // menggunakan rahsia KEYSTORE_PASS. Kata laluan TIDAK disimpan dalam kod.
         release {
             storeFile file("release.keystore")
-            storePassword System.getenv("KEYSTORE_PASS") ?: ""
+            storePassword System.getenv("KS_PASS") ?: ""
             keyAlias "myremote"
-            keyPassword System.getenv("KEYSTORE_PASS") ?: ""
+            keyPassword System.getenv("KS_PASS") ?: ""
         }
     }
     buildTypes {

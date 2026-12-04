@@ -34,12 +34,15 @@ jobs:
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          if [ -z "$KEYSTORE_PASS" ]; then echo "::error::Rahsia KEYSTORE_PASS belum ditetapkan (Settings > Secrets and variables > Actions)"; exit 1; fi
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in app/keystore.enc -out app/release.keystore -pass env:KEYSTORE_PASS
+          P=$(printf '%s' "$KEYSTORE_PASS" | tr -d '[:space:]')
+          if [ -z "$P" ]; then echo "::error::Rahsia KEYSTORE_PASS belum ditetapkan (Settings > Secrets and variables > Actions)"; exit 1; fi
+          echo "::add-mask::$P"
+          echo "Panjang rahsia: ${#P} aksara (dijangka 24)"
+          if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in app/keystore.enc -out app/release.keystore -pass "pass:$P" 2>/dev/null; then
+            echo "::error::Nilai KEYSTORE_PASS tidak sepadan. Salin semula nilai 24 aksara dari fail KEYSTORE_PASS (rahsia).txt"; exit 1; fi
+          echo "KS_PASS=$P" >> "$GITHUB_ENV"
 
       - name: Bina APK
-        env:
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Namakan APK
