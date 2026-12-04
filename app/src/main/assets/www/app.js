@@ -1,0 +1,494 @@
+/* My Remote — logik app (WebView + jambatan AndroidIR) */
+(function () {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const V = $('#view');
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const BR = window.AndroidIR || null;
+  const KEY = 'myremote.v1';
+
+  // ---------- Simpanan ----------
+  let store = { remotes: [], settings: { repeat: 1, haptic: true, autoMs: 2500 } };
+  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.remotes) store = Object.assign(store, s); } catch (e) { }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { toast('Gagal simpan: ' + e.message); } };
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  // ---------- Utiliti ----------
+  let tt;
+  function toast(m, ms) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), ms || 1800); }
+  function hasIR() { try { return !!(BR && BR.hasIrEmitter()); } catch (e) { return false; } }
+  function vibrate() { if (!store.settings.haptic) return; try { BR ? BR.vibrate(25) : (navigator.vibrate && navigator.vibrate(25)); } catch (e) { } }
+
+  function send(sig, el) {
+    let e;
+    try { e = IRCodec.encodeButton(sig); } catch (err) { toast(err.message); return false; }
+    vibrate();
+    if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 180); }
+    if (BR) {
+      const reps = Math.max(1, store.settings.repeat | 0);
+      for (let i = 0; i < reps; i++) {
+        const r = BR.transmit(e.freq, e.pattern.join(','));
+        if (r !== 'ok') { toast(r, 3000); return false; }
+      }
+    } else {
+      const p = typeof sig[1] === 'number' ? 'RAW' : sig[1];
+      toast(`Demo (tiada IR): ${p} · ${Math.round(e.freq / 1000)} kHz · ${e.pattern.length} denyut`);
+    }
+    return true;
+  }
+  function sigLabel(s) {
+    if (typeof s[1] === 'number') return `RAW ${Math.round(s[1] / 1000)}kHz · ${s[2].length}`;
+    return `${s[1]} A:0x${(s[2] >>> 0).toString(16).toUpperCase()} C:0x${(s[3] >>> 0).toString(16).toUpperCase()}`;
+  }
+
+  // ---------- Nama butang -> jenis piawai ----------
+  const KEYMAP = [
+    ['power', /^(power|pwr|power ?toggle|on ?\/? ?off|onoff|standby|power ?button|tv ?power|pow|power ?on ?\/? ?off|on ?off ?power)$/, '⏻', 'Kuasa'],
+    ['on', /^(on|power ?on|turn ?on|pwr ?on|lamp ?on|light ?on)$/, '⏻', 'Hidup'],
+    ['off', /^(off|power ?off|turn ?off|pwr ?off|lamp ?off|light ?off)$/, '⭘', 'Mati'],
+    ['vol_up', /^(vol(ume)? ?(\+|up|plus|inc)|v ?\+|vol\+)$/, '🔊', 'Vol +'],
+    ['vol_dn', /^(vol(ume)? ?(-|dn|down|minus|dec)|v ?-|vol-)$/, '🔉', 'Vol −'],
+    ['mute', /^(mute|silence|vol ?mute)$/, '🔇', 'Senyap'],
+    ['ch_up', /^(ch(annel)? ?(\+|up|plus|next)|p ?\+|prog ?(\+|up)|page ?up)$/, '⏶', 'Ch +'],
+    ['ch_dn', /^(ch(annel)? ?(-|dn|down|minus|prev)|p ?-|prog ?(-|down)|page ?down)$/, '⏷', 'Ch −'],
+    ['up', /^(up|arrow ?up|cursor ?up|nav ?up|dpad ?up)$/, '▲', ''],
+    ['down', /^(down|dn|arrow ?down|cursor ?down|nav ?down|dpad ?down)$/, '▼', ''],
+    ['left', /^(left|arrow ?left|cursor ?left|nav ?left|dpad ?left)$/, '◀', ''],
+    ['right', /^(right|arrow ?right|cursor ?right|nav ?right|dpad ?right)$/, '▶', ''],
+    ['ok', /^(ok|enter|select|confirm|center)$/, '', 'OK'],
+    ['temp_up', /^(temp(erature)? ?(\+|up|plus)|t ?\+|warmer)$/, '🌡️', 'Suhu +'],
+    ['temp_dn', /^(temp(erature)? ?(-|dn|down|minus)|t ?-|cooler)$/, '🌡️', 'Suhu −'],
+    ['back', /^(back|return|exit|ret)$/, '↩', 'Kembali'],
+    ['home', /^(home|smart ?hub)$/, '⌂', 'Utama'],
+    ['menu', /^(menu|setup|settings)$/, '☰', 'Menu'],
+    ['input', /^(input|source|src|av|tv ?\/ ?av|input ?select)$/, '⇄', 'Input'],
+    ['mode', /^(mode)$/, '⚙️', 'Mod'],
+    ['fan', /^(fan|speed|fan ?speed|wind)$/, '🌀', 'Kipas'],
+    ['swing', /^(swing|osc|oscillat(e|ion)|rotate|sweep|louver)$/, '↔', 'Ayun'],
+    ['timer', /^(timer)$/, '⏲', 'Pemasa'],
+    ['sleep', /^(sleep|night)$/, '🌙', 'Tidur'],
+    ['play', /^(play|play ?\/ ?pause|pause)$/, '⏯', ''],
+  ];
+  function canon(n) {
+    const s = String(n).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+    const m = s.match(/^(?:num(?:ber)?|key|digit|btn)? ?(\d)$/); if (m) return 'n' + m[1];
+    for (const k of KEYMAP) if (k[1].test(s)) return k[0];
+    return null;
+  }
+  const kmeta = c => KEYMAP.find(k => k[0] === c);
+  const pretty = n => String(n).replace(/_/g, ' ');
+
+  // ---------- Pangkalan data ----------
+  let INDEX = null; const cache = {};
+  async function getJSON(u) { if (cache[u]) return cache[u]; const r = await fetch(u); if (!r.ok) throw new Error('Gagal muat ' + u); return (cache[u] = await r.json()); }
+  async function loadIndex() { if (!INDEX) INDEX = await getJSON('db/index.json'); return INDEX; }
+  const catOf = id => INDEX && INDEX.categories.find(c => c.id === id);
+
+  // ---------- Navigasi ----------
+  const stack = [];
+  function go(fn, ...args) { stopAuto(); stack.push([fn, args]); fn(...args); window.scrollTo(0, 0); syncBack(); }
+  function replace(fn, ...args) { stopAuto(); stack.pop(); go(fn, ...args); }
+  function rerender() { const [fn, args] = stack[stack.length - 1]; fn(...args); }
+  function goBack() {
+    if (closeSheet()) return true;
+    if (stack.length <= 1) return false;
+    stopAuto(); stack.pop(); const [fn, args] = stack[stack.length - 1]; fn(...args); syncBack(); return true;
+  }
+  function home() { stopAuto(); stack.length = 0; go(viewHome); }
+  function syncBack() { $('#back').style.display = stack.length > 1 ? '' : 'none'; }
+  window.goBack = goBack;
+  $('#back').onclick = goBack;
+  const setTitle = t => { $('#title').textContent = t; };
+  let menuFn = null;
+  $('#menu').onclick = () => menuFn && menuFn();
+
+  // ---------- Helaian bawah (sheet) ----------
+  let sheetEl = null;
+  function sheet(html, bind) {
+    closeSheet();
+    sheetEl = document.createElement('div'); sheetEl.className = 'sheet-bg';
+    sheetEl.innerHTML = `<div class="sheet">${html}</div>`;
+    sheetEl.onclick = e => { if (e.target === sheetEl) closeSheet(); };
+    document.body.appendChild(sheetEl);
+    bind && bind(sheetEl.querySelector('.sheet'));
+  }
+  function closeSheet() { if (!sheetEl) return false; sheetEl.remove(); sheetEl = null; return true; }
+  function options(title, opts) {
+    sheet(`<h2>${esc(title)}</h2>` + opts.map((o, i) => `<button class="opt" data-i="${i}" ${o.danger ? 'style="color:var(--bad)"' : ''}>${esc(o.label)}</button>`).join(''), s => {
+      s.querySelectorAll('.opt').forEach(b => b.onclick = () => { closeSheet(); opts[+b.dataset.i].fn(); });
+    });
+  }
+  function ask(title, value, cb, chips) {
+    sheet(`<h2>${esc(title)}</h2><input type="text" id="askv" value="${esc(value || '')}">` +
+      (chips ? `<div class="chips" style="margin-top:10px">${chips.map(c => `<button class="chip" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : '') +
+      `<div class="row" style="margin-top:14px"><button class="btn grow" id="askc">Batal</button><button class="btn pri grow" id="asko">Simpan</button></div>`, s => {
+        const i = s.querySelector('#askv'); setTimeout(() => i.focus(), 50);
+        s.querySelectorAll('.chip').forEach(c => c.onclick = () => { i.value = c.dataset.v; });
+        s.querySelector('#askc').onclick = closeSheet;
+        s.querySelector('#asko').onclick = () => { const v = i.value.trim(); if (!v) return; closeSheet(); cb(v); };
+      });
+  }
+  function confirmBox(title, msg, yes, cb) {
+    sheet(`<h2>${esc(title)}</h2><p>${esc(msg)}</p><div class="row"><button class="btn grow" id="cn">Batal</button><button class="btn bad grow" id="cy">${esc(yes)}</button></div>`, s => {
+      s.querySelector('#cn').onclick = closeSheet; s.querySelector('#cy').onclick = () => { closeSheet(); cb(); };
+    });
+  }
+
+  // ---------- Auto-hantar ----------
+  let autoT = null;
+  function stopAuto() { if (autoT) { clearInterval(autoT); autoT = null; } }
+
+  // ================= PAPARAN =================
+  function viewHome() {
+    setTitle('My Remote');
+    menuFn = () => options('Menu', [
+      { label: '💾 Sandaran & pulih', fn: () => go(viewBackup) },
+      { label: '⚙️ Tetapan', fn: () => go(viewSettings) },
+      { label: 'ℹ️ Tentang app', fn: () => go(viewAbout) },
+    ]);
+    const ir = hasIR();
+    let h = `<div class="row" style="margin-bottom:12px"><span class="status ${ir ? 'on' : 'off'}">${ir ? '● Pemancar IR dikesan' : (BR ? '● Tiada pemancar IR' : '● Mod demo (pelayar)')}</span></div>`;
+    if (!store.remotes.length) {
+      h += `<div class="empty"><div class="ic">📡</div><p><b>Belum ada alat kawalan.</b><br>Tekan <b>＋ Tambah alat</b> untuk pilih peranti dan jenama, kemudian uji isyarat satu persatu.</p></div>`;
+    } else {
+      h += `<div class="list">` + store.remotes.map((r, i) => `<div class="item" data-i="${i}"><span style="font-size:28px">${esc(r.icon || '📡')}</span><div class="grow"><b>${esc(r.name)}</b><div class="muted">${esc(r.brand)} · ${esc(r.model || '')}</div></div><span class="muted">›</span></div>`).join('') + `</div>`;
+    }
+    h += `<button class="fab" id="add">＋ Tambah alat</button>`;
+    V.innerHTML = h;
+    V.querySelectorAll('.item').forEach(el => el.onclick = () => go(viewRemote, store.remotes[+el.dataset.i].id));
+    $('#add').onclick = () => go(viewCategories);
+  }
+
+  async function viewCategories() {
+    setTitle('Pilih jenis peranti'); menuFn = null;
+    V.innerHTML = '<p class="muted">Memuatkan…</p>';
+    const idx = await loadIndex();
+    const main = idx.categories.slice(0, 18), more = idx.categories.slice(18);
+    const tile = c => `<div class="tile" data-c="${c.id}"><span class="ic">${c.icon}</span><b>${esc(c.label)}</b><div class="muted">${c.brands.length} jenama</div></div>`;
+    V.innerHTML = `<div class="grid">${main.map(tile).join('')}</div>
+      <h3 class="muted" style="margin:20px 0 10px">Lain-lain jenis</h3><div class="grid">${more.map(tile).join('')}</div>
+      <p class="muted" style="margin-top:16px">Data kod IR: ${esc(idx.source)} · ${esc(idx.generated)}</p>`;
+    V.querySelectorAll('.tile').forEach(t => t.onclick = () => go(viewBrands, t.dataset.c));
+  }
+
+  async function viewBrands(cid) {
+    await loadIndex(); const c = catOf(cid);
+    setTitle(c.label); menuFn = null;
+    V.innerHTML = `<input type="search" id="q" placeholder="Cari jenama…">
+      <div class="card" style="margin-top:12px;cursor:pointer" id="scan"><div class="row"><span style="font-size:26px">🔍</span><div class="grow"><b>Tak pasti jenama? Imbas semua</b><div class="muted">Cuba ${c.powerCount} isyarat kuasa berbeza dari semua jenama</div></div><span>›</span></div></div>
+      <div class="list" id="bl"></div>`;
+    const draw = q => {
+      q = (q || '').toLowerCase();
+      const items = c.brands.filter(b => !q || b.name.toLowerCase().includes(q));
+      $('#bl').innerHTML = items.map(b => `<div class="item" data-b="${b.id}"><div class="grow"><b>${esc(b.name)}</b></div><span class="badge">${b.sets} set</span></div>`).join('') || '<div class="item muted">Tiada padanan. Cuba "Imbas semua".</div>';
+      $('#bl').querySelectorAll('.item[data-b]').forEach(el => el.onclick = () => go(viewWizard, cid, el.dataset.b, 0));
+    };
+    draw(''); $('#q').oninput = e => draw(e.target.value);
+    $('#scan').onclick = () => go(viewScanAll, cid, 0);
+  }
+
+  // Pilih butang ujian bagi satu set
+  function testKeys(cid, set) {
+    const order = { acs: ['power', 'on', 'off', 'temp_up', 'mode'], fans: ['power', 'on', 'off', 'fan', 'swing'], led_lighting: ['power', 'on', 'off'] }[cid] || ['power', 'on', 'off', 'vol_up', 'mute', 'ch_up'];
+    const out = [];
+    for (const k of order) { const b = set.b.find(x => canon(x[0]) === k); if (b && !out.includes(b)) out.push(b); if (out.length >= 4) break; }
+    for (const b of set.b) { if (out.length >= 3) break; if (!out.includes(b)) out.push(b); }
+    return out;
+  }
+
+  async function viewWizard(cid, bid, idx, expanded) {
+    await loadIndex(); const c = catOf(cid);
+    const data = await getJSON(`db/${cid}/${bid}.json`);
+    const sets = data.sets; idx = Math.max(0, Math.min(idx, sets.length - 1));
+    const set = sets[idx];
+    stack[stack.length - 1][1] = [cid, bid, idx, expanded];
+    setTitle(`${data.brand} — uji isyarat`); menuFn = null;
+    const keys = testKeys(cid, set);
+    V.innerHTML = `
+      <div class="card">
+        <div class="row"><div class="grow"><b>Set ${idx + 1} / ${sets.length}</b><div class="muted">${esc(set.model)} · ${set.b.length} butang</div></div><span style="font-size:30px">${c.icon}</span></div>
+        <div class="progress"><i style="width:${((idx + 1) / sets.length) * 100}%"></i></div>
+        <div class="hint">Halakan telefon ke peranti, tekan butang ujian, kemudian lihat sama ada peranti bertindak balas.</div>
+        <div class="pill">${keys.map((b, i) => `<button class="btn ${i === 0 ? 'pri' : ''} block big tk" data-i="${set.b.indexOf(b)}">▶ Uji: ${esc(pretty(b[0]))}</button>`).join('')}</div>
+      </div>
+      <div class="row" style="gap:10px">
+        <button class="btn bad grow" id="no">✗ Tiada perubahan<br><span style="font-weight:400;font-size:13px">cuba set seterusnya</span></button>
+        <button class="btn ok grow" id="yes">✓ Berfungsi<br><span style="font-weight:400;font-size:13px">simpan alat ini</span></button>
+      </div>
+      <div class="row" style="margin-top:10px"><button class="btn sm grow" id="prev" ${idx === 0 ? 'disabled' : ''}>← Set sebelum</button><button class="btn sm grow" id="all">${expanded ? 'Sembunyi' : 'Semua butang'} (${set.b.length})</button></div>
+      ${expanded ? `<div class="card" style="margin-top:12px"><div class="keys">${set.b.map((b, i) => `<button class="key ak" data-i="${i}">${esc(pretty(b[0]))}</button>`).join('')}</div></div>` : ''}`;
+    V.querySelectorAll('.tk,.ak').forEach(el => el.onclick = () => send(set.b[+el.dataset.i], el));
+    $('#no').onclick = () => {
+      if (idx + 1 >= sets.length) { toast('Itu set terakhir untuk jenama ini. Cuba "Imbas semua" di senarai jenama.', 3500); return; }
+      viewWizard(cid, bid, idx + 1, false); window.scrollTo(0, 0);
+    };
+    $('#prev').onclick = () => viewWizard(cid, bid, idx - 1, false);
+    $('#all').onclick = () => viewWizard(cid, bid, idx, !expanded);
+    $('#yes').onclick = () => {
+      const existing = data.brand + ' ' + c.label.split(' (')[0].split(' /')[0];
+      ask('Nama alat kawalan', existing, name => {
+        const r = { id: uid(), name, cat: cid, icon: c.icon, brand: data.brand, bid, setId: set.id, model: set.model, buttons: set.b.map(b => ({ n: pretty(b[0]), s: b })), created: Date.now() };
+        store.remotes.push(r); save(); toast('Disimpan ✓');
+        stack.length = 0; go(viewHome); go(viewRemote, r.id);
+      }, ['Ruang tamu', 'Bilik tidur', 'Bilik anak', 'Pejabat'].map(x => existing + ' ' + x));
+    };
+  }
+
+  async function viewScanAll(cid, idx) {
+    await loadIndex(); const c = catOf(cid);
+    const list = await getJSON(`db/${cid}/_power.json`);
+    idx = Math.max(0, Math.min(idx, list.length - 1));
+    stack[stack.length - 1][1] = [cid, idx];
+    const it = list[idx];
+    setTitle('Imbas semua jenama'); menuFn = null;
+    const auto = !!autoT;
+    V.innerHTML = `<div class="card">
+        <b>Isyarat ${idx + 1} / ${list.length}</b><div class="muted">Isyarat "${esc(pretty(it.b[0]))}" daripada ${esc(it.brand)} (${esc(it.model)})</div>
+        <div class="progress"><i style="width:${((idx + 1) / list.length) * 100}%"></i></div>
+        <div class="hint">Tekan <b>Auto</b> dan halakan telefon ke ${esc(c.label.toLowerCase())}. Bila peranti bertindak balas, tekan <b>Berhenti</b>, kemudian uji semula isyarat ini dan yang sebelumnya untuk pastikan.</div>
+        <button class="btn pri block big" id="send">▶ Hantar isyarat ${idx + 1}</button>
+        <div class="row" style="margin-top:10px"><button class="btn grow" id="prev" ${idx === 0 ? 'disabled' : ''}>← Sebelum</button><button class="btn grow" id="auto">${auto ? '⏸ Berhenti' : '⏵ Auto'}</button><button class="btn grow" id="next">Seterus →</button></div>
+      </div>
+      <button class="btn ok block" id="yes">✓ Peranti bertindak balas — guna jenama ${esc(it.brand)}</button>`;
+    $('#send').onclick = e => send(it.b, e.target);
+    $('#prev').onclick = () => viewScanAll(cid, idx - 1);
+    $('#next').onclick = () => viewScanAll(cid, idx + 1);
+    $('#auto').onclick = () => {
+      if (autoT) { stopAuto(); viewScanAll(cid, idx); return; }
+      let i = idx;
+      const step = () => { if (i >= list.length) { stopAuto(); viewScanAll(cid, list.length - 1); toast('Imbasan selesai'); return; } viewScanAll(cid, i); send(list[i].b, $('#send')); i++; };
+      autoT = setInterval(step, Math.max(1200, store.settings.autoMs)); step();
+    };
+    $('#yes').onclick = async () => {
+      stopAuto();
+      const data = await getJSON(`db/${cid}/${it.bid}.json`);
+      const si = Math.max(0, data.sets.findIndex(s => s.id === it.set));
+      toast(`Jenama dikenal pasti: ${it.brand}. Sahkan butang lain.`, 3000);
+      replace(viewWizard, cid, it.bid, si, true);
+    };
+  }
+
+  // ---------- Alat kawalan ----------
+  const findRemote = id => store.remotes.find(r => r.id === id);
+  let editMode = false;
+
+  function viewRemote(id) {
+    const r = findRemote(id); if (!r) return home();
+    setTitle(r.name);
+    menuFn = () => options(r.name, [
+      { label: editMode ? '✓ Selesai edit butang' : '✎ Edit butang', fn: () => { editMode = !editMode; rerender(); } },
+      { label: '＋ Tambah butang baharu', fn: () => addButton(r) },
+      { label: '✏️ Namakan semula alat', fn: () => ask('Nama alat kawalan', r.name, v => { r.name = v; save(); rerender(); }) },
+      { label: '🔁 Cuba set kod lain (jenama sama)', fn: () => retrySets(r) },
+      { label: '🗑 Padam alat ini', danger: true, fn: () => confirmBox('Padam alat?', `"${r.name}" akan dipadam.`, 'Padam', () => { store.remotes = store.remotes.filter(x => x !== r); save(); home(); }) },
+    ]);
+    const used = new Set();
+    const by = c => { const i = r.buttons.findIndex((b, j) => !used.has(j) && canon(b.n) === c); if (i >= 0) used.add(i); return i; };
+    const key = (i, extra, cls) => {
+      if (i < 0) return '<span></span>';
+      const b = r.buttons[i]; const c = canon(b.n); const m = c && kmeta(c);
+      const ic = m && m[2] && !/^n\d$/.test(c) ? `<span class="i">${m[2]}</span>` : '';
+      const lab = (extra != null ? extra : pretty(b.n));
+      return `<button class="key ${cls || ''} ${editMode ? 'edit' : ''} ${c === 'power' || c === 'off' || c === 'on' ? 'power' : ''}" data-i="${i}">${ic}${lab ? `<span>${esc(lab)}</span>` : ''}</button>`;
+    };
+    let h = '';
+    if (editMode) h += `<div class="hint">Mod edit: tekan mana-mana butang untuk tetapkan isyarat, namakan semula atau padam. <a href="#" id="done">Selesai</a></div>`;
+    // Kuasa
+    const pw = ['power', 'on', 'off'].map(by).filter(i => i >= 0);
+    if (pw.length) h += `<div class="sect"><div class="keys">${pw.map(i => key(i)).join('')}</div></div>`;
+    // Suhu (aircond)
+    const tu = by('temp_up'), td = by('temp_dn');
+    if (tu >= 0 || td >= 0) h += `<div class="sect"><h3>Suhu</h3><div class="keys" style="grid-template-columns:1fr 1fr">${key(td, 'Suhu −')}${key(tu, 'Suhu +')}</div></div>`;
+    // D-pad
+    const dp = ['up', 'down', 'left', 'right', 'ok'].map(c => r.buttons.findIndex((b, j) => !used.has(j) && canon(b.n) === c));
+    if (dp.filter(i => i >= 0).length >= 4) {
+      const [u, d, l, rr, ok] = ['up', 'down', 'left', 'right', 'ok'].map(by);
+      h += `<div class="sect"><div class="dpad"><span></span>${key(u, '')}<span></span>${key(l, '')}${key(ok, 'OK', 'ok')}${key(rr, '')}<span></span>${key(d, '')}<span></span></div></div>`;
+    }
+    // Vol & Ch
+    const vu = by('vol_up'), vd = by('vol_dn'), mu = by('mute'), cu = by('ch_up'), cd = by('ch_dn');
+    if (vu >= 0 || cu >= 0) h += `<div class="sect"><div class="keys">${key(vu, 'Vol +')}${key(mu, 'Senyap')}${key(cu, 'Ch +')}${key(vd, 'Vol −')}<span></span>${key(cd, 'Ch −')}</div></div>`;
+    else if (mu >= 0) used.delete(mu);
+    // Nombor
+    const nums = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map(n => r.buttons.findIndex((b, j) => !used.has(j) && canon(b.n) === 'n' + n));
+    if (nums.filter(i => i >= 0).length >= 8) {
+      const ni = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => by('n' + n)); const z = by('n0');
+      h += `<div class="sect"><h3>Nombor</h3><div class="keys">${ni.map(i => key(i)).join('')}<span></span>${key(z)}<span></span></div></div>`;
+    }
+    // Lain-lain
+    const rest = r.buttons.map((b, i) => i).filter(i => !used.has(i));
+    if (rest.length) h += `<div class="sect"><h3>${pw.length || tu >= 0 || vu >= 0 ? 'Butang lain' : 'Butang'}</h3><div class="keys">${rest.map(i => key(i)).join('')}</div></div>`;
+    if (editMode) h += `<button class="btn block" id="addb" style="margin-top:6px">＋ Tambah butang baharu</button>`;
+    h += `<p class="muted" style="margin-top:18px">${esc(r.brand)} · ${esc(r.model || '')} · ${r.buttons.length} butang<br>Tekan lama butang untuk edit.</p>`;
+    V.innerHTML = `<div class="remote">${h}</div>`;
+    V.querySelectorAll('.key[data-i]').forEach(el => {
+      const i = +el.dataset.i; let lp = null, long = false;
+      el.addEventListener('touchstart', () => { long = false; lp = setTimeout(() => { long = true; vibrate(); keyMenu(r, i); }, 550); }, { passive: true });
+      el.addEventListener('touchend', () => clearTimeout(lp));
+      el.addEventListener('touchmove', () => clearTimeout(lp), { passive: true });
+      el.addEventListener('contextmenu', e => { e.preventDefault(); if (!long) keyMenu(r, i); long = true; });
+      el.onclick = () => { if (long) { long = false; return; } if (editMode) keyMenu(r, i); else send(r.buttons[i].s, el); };
+    });
+    const d = $('#done'); if (d) d.onclick = e => { e.preventDefault(); editMode = false; rerender(); };
+    const ab = $('#addb'); if (ab) ab.onclick = () => addButton(r);
+  }
+
+  function keyMenu(r, i) {
+    const b = r.buttons[i];
+    options(`Butang "${pretty(b.n)}"`, [
+      { label: '▶ Uji hantar', fn: () => send(b.s) },
+      { label: '📡 Tetapkan isyarat lain', fn: () => go(viewAssign, r.id, i, null, 'brand') },
+      { label: '✏️ Namakan semula', fn: () => ask('Nama butang', b.n, v => { b.n = v; save(); rerender(); }, quickNames(r)) },
+      { label: '⧉ Gandakan butang', fn: () => { r.buttons.splice(i + 1, 0, { n: b.n + ' 2', s: b.s }); save(); rerender(); } },
+      { label: `ℹ️ ${sigLabel(b.s)}`, fn: () => { } },
+      { label: '🗑 Padam butang', danger: true, fn: () => { r.buttons.splice(i, 1); save(); rerender(); } },
+    ]);
+  }
+  function quickNames(r) {
+    return r.cat === 'acs' ? ['Power', 'Off', 'Temp+', 'Temp-', 'Mode', 'Fan', 'Swing', 'Sleep', 'Timer', 'Cool', 'Dry']
+      : r.cat === 'fans' ? ['Power', 'Speed', 'Swing', 'Timer', 'Mode', 'Light']
+        : r.cat === 'led_lighting' ? ['On', 'Off', 'Brighter', 'Dimmer', 'Warm', 'Cool', 'Night', 'Timer']
+          : ['Power', 'Vol+', 'Vol-', 'Mute', 'Ch+', 'Ch-', 'Up', 'Down', 'Left', 'Right', 'OK', 'Back', 'Home', 'Menu', 'Input', 'Netflix', 'YouTube'];
+  }
+  function addButton(r) {
+    ask('Nama butang baharu', '', name => go(viewAssign, r.id, -1, name, 'brand'), quickNames(r));
+  }
+  async function retrySets(r) {
+    try {
+      const data = await getJSON(`db/${r.cat}/${r.bid}.json`);
+      const si = Math.max(0, data.sets.findIndex(s => s.id === r.setId));
+      toast('Ini akan buat alat kawalan baharu. Alat sedia ada tidak terjejas.', 3000);
+      go(viewWizard, r.cat, r.bid, si + 1 < data.sets.length ? si + 1 : 0, false);
+    } catch (e) { toast('Data jenama tidak ditemui'); }
+  }
+
+  // ---------- Tetapkan isyarat ----------
+  async function viewAssign(rid, bi, newName, tab, page) {
+    const r = findRemote(rid); if (!r) return home();
+    const target = bi >= 0 ? r.buttons[bi].n : newName;
+    setTitle(`Isyarat untuk "${pretty(target)}"`); menuFn = null;
+    page = page || 1;
+    const commit = sig => {
+      if (bi >= 0) r.buttons[bi].s = sig; else r.buttons.push({ n: target, s: sig });
+      save(); toast('Isyarat disimpan ✓'); stopAuto(); goBack();
+    };
+    const tabs = `<div class="tabs"><button data-t="brand" class="${tab === 'brand' ? 'act' : ''}">Kod jenama ini</button><button data-t="scan" class="${tab === 'scan' ? 'act' : ''}">Imbas kod</button><button data-t="all" class="${tab === 'all' ? 'act' : ''}">Jenama lain</button></div>`;
+    const bindTabs = () => V.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { stopAuto(); stack[stack.length - 1][1] = [rid, bi, newName, b.dataset.t]; viewAssign(rid, bi, newName, b.dataset.t); });
+    stack[stack.length - 1][1] = [rid, bi, newName, tab, page];
+
+    if (tab === 'brand' || tab === 'all') {
+      let cands = [];
+      const want = canon(target), wl = String(target).toLowerCase().replace(/[_\s]/g, '');
+      const score = (b, setId) => (canon(b[0]) && canon(b[0]) === want ? 0 : b[0].toLowerCase().replace(/[_\s]/g, '') === wl ? 0 : b[0].toLowerCase().includes(wl) ? 1 : 3) + (setId === r.setId ? 0 : 0.5);
+      V.innerHTML = tabs + '<p class="muted">Memuatkan…</p>'; bindTabs();
+      if (tab === 'brand') {
+        const data = await getJSON(`db/${r.cat}/${r.bid}.json`);
+        for (const s of data.sets) for (const b of s.b) cands.push({ b, src: s.model, sc: score(b, s.id) });
+      } else {
+        // jenama lain: hanya butang yang namanya sepadan, dari semua jenama dalam kategori
+        await loadIndex(); const c = catOf(r.cat);
+        const files = await Promise.all(c.brands.map(x => getJSON(`db/${r.cat}/${x.id}.json`).catch(() => null)));
+        const seen = new Set();
+        for (const f of files) if (f) for (const s of f.sets) for (const b of s.b) {
+          const sc = score(b, s.id); if (sc >= 3) continue;
+          const k = JSON.stringify(b.slice(1)); if (seen.has(k)) continue; seen.add(k);
+          cands.push({ b, src: f.brand + ' · ' + s.model, sc });
+        }
+      }
+      cands.sort((a, b) => a.sc - b.sc);
+      const shown = cands.slice(0, page * 60);
+      V.innerHTML = tabs + `<div class="hint">Tekan ▶ untuk uji. Bila peranti bertindak betul, tekan <b>Guna</b>. ${tab === 'all' ? 'Senarai ini mengandungi butang bernama serupa daripada semua jenama.' : 'Butang yang namanya sepadan disenaraikan dahulu.'}</div>
+        <div class="list">${shown.map((c, i) => `<div class="item"><button class="btn sm" data-t="${i}">▶</button><div class="grow"><b>${esc(pretty(c.b[0]))}</b><div class="muted mono">${esc(c.src)} · ${esc(sigLabel(c.b))}</div></div><button class="btn sm pri" data-u="${i}">Guna</button></div>`).join('') || '<div class="item muted">Tiada calon. Cuba tab lain.</div>'}</div>
+        ${cands.length > shown.length ? `<button class="btn block" id="more" style="margin-top:10px">Tunjuk lagi (${cands.length - shown.length})</button>` : ''}`;
+      bindTabs();
+      V.querySelectorAll('[data-t]').forEach(el => { if (el.dataset.t.length < 6 && /^\d+$/.test(el.dataset.t)) el.onclick = () => send(shown[+el.dataset.t].b, el); });
+      V.querySelectorAll('[data-u]').forEach(el => el.onclick = () => commit(shown[+el.dataset.u].b.slice()));
+      const m = $('#more'); if (m) m.onclick = () => viewAssign(rid, bi, newName, tab, page + 1);
+      return;
+    }
+
+    // ---- Imbas kod: protokol + alamat dari alat ini, ubah arahan satu persatu ----
+    const pairs = []; const seen = new Set();
+    for (const b of r.buttons) { const s = b.s; if (typeof s[1] !== 'string') continue; const k = s[1] + ':' + s[2]; if (!seen.has(k)) { seen.add(k); pairs.push({ p: s[1], a: s[2] >>> 0, cmds: [] }); } pairs.find(x => x.p === s[1] && x.a === (s[2] >>> 0)).cmds.push(s[3] >>> 0); }
+    if (!pairs.length) {
+      V.innerHTML = tabs + `<div class="card"><b>Imbasan tidak tersedia</b><p class="muted">Alat ini menggunakan isyarat mentah (raw) — biasanya aircond — yang tidak boleh diimbas mengikut nombor arahan. Guna tab "Kod jenama ini" atau "Jenama lain".</p></div>`;
+      bindTabs(); return;
+    }
+    const st = viewAssign.scan && viewAssign.scan.rid === rid ? viewAssign.scan : (viewAssign.scan = { rid, pi: 0, cmd: 0 });
+    const pr = pairs[Math.min(st.pi, pairs.length - 1)];
+    const inv = (pr.p === 'NECext') && pr.cmds.every(c => ((c >>> 8) & 0xFF) === ((~c) & 0xFF));
+    const bits = inv ? 8 : IRCodec.bitsFor(pr.p); const max = (1 << bits) - 1;
+    st.cmd = Math.max(0, Math.min(st.cmd, max));
+    const mk = v => inv ? ((v & 0xFF) | (((~v) & 0xFF) << 8)) : v;
+    const sig = () => [target, pr.p, pr.a, mk(st.cmd)];
+    const known = new Set(pr.cmds.map(c => inv ? (c & 0xFF) : c));
+    V.innerHTML = tabs + `<div class="hint">Mod ini menghantar setiap kod arahan yang mungkin untuk peranti ini (protokol & alamat sama). Sesuai untuk mencari butang yang tiada dalam pangkalan data — contohnya butang tersembunyi atau fungsi khas.</div>
+      <div class="card"><label class="f" style="margin-top:0">Protokol & alamat</label><div class="chips">${pairs.map((x, i) => `<button class="chip ${i === st.pi ? 'sel' : ''}" data-p="${i}">${x.p} · 0x${x.a.toString(16).toUpperCase()}</button>`).join('')}</div>
+      <div style="text-align:center;margin:18px 0 6px"><div class="muted">Kod arahan</div><div style="font-size:38px;font-weight:800" class="mono">0x${st.cmd.toString(16).toUpperCase().padStart(Math.ceil(bits / 4), '0')}</div><div class="muted">${st.cmd} / ${max}${known.has(st.cmd) ? ' · <b>sudah digunakan butang lain</b>' : ''}</div></div>
+      <button class="btn pri block big" id="tx">▶ Hantar kod ini</button><div class="row" style="margin-top:10px"><button class="btn grow" id="m10">−10</button><button class="btn grow" id="m1">◀ Sebelum</button><button class="btn grow" id="p1">Seterus ▶</button><button class="btn grow" id="p10">+10</button></div>
+      <div class="row" style="margin-top:10px"><button class="btn grow" id="auto">${autoT ? '⏸ Berhenti' : '⏵ Auto imbas'}</button><button class="btn ok grow" id="use">✓ Guna kod ini</button></div>
+      <label class="row" style="margin-top:12px;font-size:14px"><input type="checkbox" id="skip" ${st.skip !== false ? 'checked' : ''}> Langkau kod yang sudah ada pada butang lain</label></div>`;
+    bindTabs();
+    const nextFree = (v, d) => { v += d; while (st.skip !== false && known.has(v) && v >= 0 && v <= max) v += d > 0 ? 1 : -1; return Math.max(0, Math.min(max, v)); };
+    const move = d => { st.cmd = nextFree(st.cmd, d); viewAssign(rid, bi, newName, 'scan'); };
+    V.querySelectorAll('[data-p]').forEach(el => el.onclick = () => { stopAuto(); st.pi = +el.dataset.p; st.cmd = 0; viewAssign(rid, bi, newName, 'scan'); });
+    $('#tx').onclick = e => send(sig(), e.target);
+    $('#m1').onclick = () => move(-1); $('#p1').onclick = () => move(1);
+    $('#m10').onclick = () => move(-10); $('#p10').onclick = () => move(10);
+    $('#skip').onchange = e => { st.skip = e.target.checked; };
+    $('#use').onclick = () => commit(sig());
+    $('#auto').onclick = () => {
+      if (autoT) { stopAuto(); viewAssign(rid, bi, newName, 'scan'); return; }
+      const step = () => { send(sig(), $('#tx')); const n = nextFree(st.cmd, 1); if (n === st.cmd) { stopAuto(); toast('Imbasan tamat'); viewAssign(rid, bi, newName, 'scan'); return; } st.cmd = n; const keep = autoT; autoT = null; viewAssign(rid, bi, newName, 'scan'); autoT = keep; $('#auto').textContent = '⏸ Berhenti'; };
+      autoT = setInterval(step, Math.max(1200, store.settings.autoMs)); step();
+    };
+  }
+
+  // ---------- Sandaran ----------
+  function viewBackup() {
+    setTitle('Sandaran & pulih'); menuFn = null;
+    const data = JSON.stringify({ app: 'MyRemote', v: 1, remotes: store.remotes });
+    V.innerHTML = `<div class="card"><b>Eksport</b><p class="muted">Simpan teks ini (contohnya hantar ke WhatsApp sendiri) sebelum pasang semula app atau tukar telefon.</p>
+      <div class="row"><button class="btn pri grow" id="share">📤 Kongsi</button><button class="btn grow" id="copy">📋 Salin</button></div></div>
+      <div class="card"><b>Import</b><p class="muted">Tampal teks sandaran di bawah. Alat kawalan akan ditambah (yang sedia ada tidak dipadam).</p>
+      <textarea id="imp" placeholder='{"app":"MyRemote",...}'></textarea><button class="btn pri block" id="doimp" style="margin-top:10px">Import</button></div>`;
+    $('#share').onclick = () => { if (BR && BR.share) BR.share(data, 'Sandaran My Remote'); else if (navigator.share) navigator.share({ text: data }).catch(() => { }); else copy(); };
+    const copy = () => { (navigator.clipboard ? navigator.clipboard.writeText(data) : Promise.reject()).then(() => toast('Disalin')).catch(() => { BR && BR.copy ? (BR.copy(data), toast('Disalin')) : toast('Tidak dapat salin'); }); };
+    $('#copy').onclick = copy;
+    $('#doimp').onclick = () => {
+      try {
+        const j = JSON.parse($('#imp').value); if (!j.remotes || !Array.isArray(j.remotes)) throw new Error();
+        let n = 0; for (const r of j.remotes) { if (!r.buttons) continue; r.id = uid(); store.remotes.push(r); n++; }
+        save(); toast(`${n} alat diimport ✓`); home();
+      } catch (e) { toast('Teks sandaran tidak sah'); }
+    };
+  }
+
+  function viewSettings() {
+    setTitle('Tetapan'); menuFn = null;
+    const s = store.settings;
+    V.innerHTML = `<div class="card">
+      <label class="f" style="margin-top:0">Ulang hantar setiap tekan</label>
+      <div class="chips">${[1, 2, 3].map(n => `<button class="chip ${s.repeat === n ? 'sel' : ''}" data-r="${n}">${n}×</button>`).join('')}</div>
+      <p class="muted">Naikkan jika peranti kadang-kadang tidak menerima isyarat.</p>
+      <label class="f">Selang auto-imbas</label>
+      <div class="chips">${[1500, 2500, 4000].map(n => `<button class="chip ${s.autoMs === n ? 'sel' : ''}" data-a="${n}">${n / 1000} s</button>`).join('')}</div>
+      <label class="row" style="margin-top:16px"><input type="checkbox" id="hap" ${s.haptic ? 'checked' : ''}> Getaran bila tekan butang</label></div>`;
+    V.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { s.repeat = +b.dataset.r; save(); viewSettings(); });
+    V.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { s.autoMs = +b.dataset.a; save(); viewSettings(); });
+    $('#hap').onchange = e => { s.haptic = e.target.checked; save(); };
+  }
+
+  async function viewAbout() {
+    setTitle('Tentang'); menuFn = null;
+    let ranges = '-'; try { ranges = BR ? BR.getCarrierFrequencies() : '-'; } catch (e) { }
+    const idx = await loadIndex().catch(() => null);
+    V.innerHTML = `<div class="card"><b>My Remote</b> ${BR && BR.appVersion ? 'v' + esc(BR.appVersion()) : ''}
+      <p class="muted">Alat kawalan jauh inframerah untuk telefon Android yang ada pemancar IR (IR blaster).</p>
+      <p>Pemancar IR: <b>${hasIR() ? 'Ada' : 'Tiada'}</b><br><span class="muted mono">Julat frekuensi: ${esc(ranges)}</span></p>
+      <p class="muted">Pangkalan data: ${idx ? esc(idx.source) + ', ' + idx.categories.length + ' jenis peranti, dijana ' + esc(idx.generated) : '-'}. Kod disumbang komuniti dan tidak dijamin untuk setiap model.</p></div>`;
+  }
+
+  // Mula
+  go(viewHome);
+})();

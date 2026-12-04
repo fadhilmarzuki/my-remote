@@ -1,0 +1,53 @@
+name: Bina APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Ujian pengekod IR
+        run: node tools/test-encoders.mjs
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Bina APK
+        run: gradle :app:assembleRelease --no-daemon
+
+      - name: Namakan APK
+        run: cp app/build/outputs/apk/release/app-release.apk My-Remote.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: My-Remote
+          path: My-Remote.apk
+
+      - name: Terbitkan release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: My Remote v1.0.${{ github.run_number }}
+          body: |
+            Muat turun **My-Remote.apk** di bawah dan pasang pada telefon Android yang ada pemancar IR.
+            Pautan tetap versi terkini: https://github.com/${{ github.repository }}/releases/latest/download/My-Remote.apk
+          files: My-Remote.apk
+          make_latest: true

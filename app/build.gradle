@@ -1,0 +1,39 @@
+plugins { id 'com.android.application' }
+
+def buildNo = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+
+android {
+    namespace 'my.fadhil.myremote'
+    compileSdk 34
+    defaultConfig {
+        applicationId "my.fadhil.myremote"
+        minSdk 26
+        targetSdk 34
+        versionCode buildNo
+        versionName "1.0." + buildNo
+    }
+    signingConfigs {
+        // Kunci tetap supaya kemas kini boleh dipasang terus tanpa buang app (data alat kekal)
+        release {
+            storeFile file("myremote.keystore")
+            storePassword "myremote123"
+            keyAlias "myremote"
+            keyPassword "myremote123"
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+}
