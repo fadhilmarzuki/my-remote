@@ -47,6 +47,8 @@ Hub juga boleh merakam isyarat daripada telefon lain yang sudah boleh mengawal p
 Protokol disokong: NEC, NECext, NEC42, Samsung32, Sony SIRC 12/15/20, RC5, RC5X, RC6, Kaseikyo (Panasonic), RCA, Pioneer dan isyarat mentah (raw).
 
 ## Bina
+Kunci tandatangan APK disimpan **disulitkan** dalam `app/keystore.enc` dan dibuka dalam GitHub Actions menggunakan rahsia repo `KEYSTORE_PASS` (Settings → Secrets and variables → Actions). Kata laluan tidak disimpan dalam kod. Jika anda *fork* repo ini, jana kunci anda sendiri.
+
 Setiap `push` ke `main` membina APK secara automatik melalui GitHub Actions dan menerbitkannya di **Releases**. Pangkalan data dikemas kini setiap bulan (atau jalankan workflow *Kemas kini pangkalan data IR* secara manual).
 
 UI juga boleh diuji dalam pelayar (mod demo, tanpa IR): `cd app/src/main/assets/www && python3 -m http.server`.

@@ -30,7 +30,16 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Buka kunci tandatangan
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KEYSTORE_PASS" ]; then echo "::error::Rahsia KEYSTORE_PASS belum ditetapkan (Settings > Secrets and variables > Actions)"; exit 1; fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in app/keystore.enc -out app/release.keystore -pass env:KEYSTORE_PASS
+
       - name: Bina APK
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Namakan APK

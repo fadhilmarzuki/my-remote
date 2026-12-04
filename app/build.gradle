@@ -13,12 +13,13 @@ android {
         versionName "1.0." + buildNo
     }
     signingConfigs {
-        // Kunci tetap supaya kemas kini boleh dipasang terus tanpa buang app (data alat kekal)
+        // Kunci tandatangan disulitkan (app/keystore.enc) dan dibuka dalam GitHub Actions
+        // menggunakan rahsia KEYSTORE_PASS. Kata laluan TIDAK disimpan dalam kod.
         release {
-            storeFile file("myremote.keystore")
-            storePassword "myremote123"
+            storeFile file("release.keystore")
+            storePassword System.getenv("KEYSTORE_PASS") ?: ""
             keyAlias "myremote"
-            keyPassword "myremote123"
+            keyPassword System.getenv("KEYSTORE_PASS") ?: ""
         }
     }
     buildTypes {
