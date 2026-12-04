@@ -21,13 +21,16 @@
     min: 16, max: 30,
     modes: [['cool', 2, 'Sejuk', '❄️'], ['dry', 3, 'Kering', '💧'], ['fan', 4, 'Kipas', '🌀'], ['auto', 1, 'Auto', '♻️'], ['heat', 0, 'Panas', '☀️']],
     fans: [['auto', 0, 'Auto'], ['low', 3, 'Rendah'], ['med', 2, 'Sederhana'], ['high', 1, 'Tinggi']],
-    // cmd: 1 kuasa, 2 suhu, 6 mod, 0x11 kipas, 7 ayun, 5 tidur
+    // cmd: 1 kuasa, 2 suhu, 6 mod, 0x11 kipas, 7 ayun, 5 pemasa, 0 batal pemasa
+    timerHours: [0.5, 1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     bytes(st, cmd) {
       const mode = (KELON.modes.find(m => m[0] === st.mode) || KELON.modes[0])[1];
       const fan = (KELON.fans.find(f => f[0] === st.fan) || KELON.fans[0])[1];
-      const flag = (cmd === 2 || cmd === 0x11) ? 1 : 0; // ikut corak remote asal
+      const flag = (cmd === 2 || cmd === 0x11 || cmd === 5) ? 1 : 0; // ikut corak remote asal
+      const h = cmd === 5 ? (st.timer || 0) : 0;
+      const tb = cmd === 5 ? ((Math.floor(h) & 0x3F) << 1) | (h % 1 ? 1 : 0) : 0;
       const t = Math.max(KELON.min, Math.min(KELON.max, st.temp)) - 16;
-      const f1 = [0x83, 0x06, fan | ((cmd === 1 ? 1 : 0) << 2) | ((st.sleep ? 1 : 0) << 3) | ((cmd === 7 ? 1 : 0) << 7), mode | (flag << 3) | (t << 4), 0, 0];
+      const f1 = [0x83, 0x06, fan | ((cmd === 1 ? 1 : 0) << 2) | ((cmd === 7 ? 1 : 0) << 7), mode | (flag << 3) | (t << 4), tb, 0];
       const f2 = [0x80, 0, 0, 0, 0, 0, 0]; f2.push(xor(f1.slice(2)) ^ xor(f2));
       const f3 = [0, cmd, 0, 0, 0x08, 0]; f3.push(xor(f3));
       return [f1, f2, f3];

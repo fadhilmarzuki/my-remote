@@ -331,6 +331,7 @@
     const modeBtns = findAll(/^mode\b|^(cool|cold|dry|heat|auto|fan only)( mode)?$|^mode (cool|cold|dry|fan|heat|auto)/);
     const fanBtns = findAll(/^fan\b|^speed|fan (auto|max|med|low|hi|lo|high)|^wind/).filter(i => !modeBtns.includes(i));
     const swingI = r.buttons.findIndex(b => /swing|blade|louver|osc|flap|vane/i.test(b.n));
+    const timerBtns = r.buttons.map((b, i) => i).filter(i => /timer|pemasa/i.test(r.buttons[i].n) || canon(r.buttons[i].n) === 'timer' || (!det && /^sleep[ _]?\d+ ?h/i.test(r.buttons[i].n)));
     const sleepI = r.buttons.findIndex(b => /^sleep( on| off)?$/i.test(b.n.replace(/_/g, ' ')) || canon(b.n) === 'sleep');
     const tUp = r.buttons.findIndex(b => canon(b.n) === 'temp_up'), tDn = r.buttons.findIndex(b => canon(b.n) === 'temp_dn');
     let tmodes = tm ? Object.keys(tm) : [];
@@ -339,24 +340,33 @@
     const mk = (id, ic, lab, cls) => `<button class="key round ${cls || ''}" id="${id}"><span class="i">${ic}</span>${lab ? `<span>${lab}</span>` : ''}</button>`;
     const canMode = det || (tm && tmodes.length > 1) || modeBtns.length;
     const canFan = det || fanBtns.length;
-    const canSwing = det || swingI >= 0, canSleep = det || sleepI >= 0;
+    const canSwing = det || swingI >= 0, canSleep = !det && sleepI >= 0, canTimer = det || timerBtns.length;
     const canTemp = knownTemp || tUp >= 0 || tDn >= 0;
     let html = `<div class="acdisp ${st.power ? '' : 'off'}" id="acd"></div>
       <div class="rrow">${canTemp ? mk('acm', '−', '', 'big') : '<span></span>'}${mk('acp', '⏻', '', 'big pw')}${canTemp ? mk('aca', '+', '', 'big') : '<span></span>'}</div>
-      <div class="keys k4">${canMode ? mk('acmo', '⚙️', 'Mod') : ''}${canFan ? mk('acf', '🌀', 'Kipas') : ''}${canSwing ? mk('acs', '↕️', 'Ayun') : ''}${canSleep ? mk('acsl', '🌙', 'Tidur') : ''}</div>`;
+      <div class="keys k4">${canMode ? mk('acmo', '⚙️', 'Mod') : ''}${canFan ? mk('acf', '🌀', 'Kipas') : ''}${canSwing ? mk('acs', '↕️', 'Ayun') : ''}${canTimer ? mk('act', '⏲️', 'Pemasa') : ''}${canSleep ? mk('acsl', '🌙', 'Tidur') : ''}</div>`;
     const rest = r.buttons.map((b, i) => i);
     html += `<details class="card" style="margin-top:4px"><summary><b>Butang asal remote (${rest.length})</b> <span class="muted">— rakaman keadaan tetap</span></summary><div class="keys" style="margin-top:12px">${rest.map(i => key(i)).join('')}</div></details>`;
     if (det) html += `<p class="muted" style="text-align:center">🎛 Isyarat dijana mengikut protokol ${esc(det.P.name)}</p>`;
     else if (tm) html += `<p class="muted" style="text-align:center">🎛 Suhu dipilih daripada butang suhu remote</p>`;
+    function timerLeft() {
+      if (!st.timerAt) return '';
+      const ms = st.timerAt - Date.now();
+      if (ms <= 0) { if (st.timerHours) { st.power = !st.power; } st.timerAt = null; st.timerHours = null; st.timer = 0; commitQuiet(); return ''; }
+      const m = Math.ceil(ms / 60000);
+      return `<span>⏲ ${st.power ? 'Mati' : 'Hidup'} dalam ${m >= 60 ? Math.floor(m / 60) + 'j ' : ''}${m % 60}m</span>`;
+    }
+    function commitQuiet() { r.ac = Object.assign({}, r.ac || {}, { timerAt: null, timer: 0, timerHours: null, power: st.power }); save(); }
     function draw() {
       const d = $('#acd'); if (!d) return;
       const md = MODE[st.mode] || MODE.cool;
       d.className = 'acdisp' + (st.power ? '' : ' off');
       d.innerHTML = `<div class="acstate">${st.power ? 'HIDUP' : 'MATI'}${det ? '' : ' <span style="opacity:.7">(anggaran)</span>'}</div>
         <div class="actemp">${knownTemp ? st.temp : '—'}<small>°C</small></div>
-        <div class="acinfo">${md[1] ? `<span>${md[0]} ${md[1]}</span>` : ''}${det || fanBtns.length ? `<span>🌀 ${esc(det ? FAN[st.fan] : (st.fanName || 'Kipas'))}</span>` : ''}${st.sleep ? '<span>🌙 Tidur</span>' : ''}</div>`;
+        <div class="acinfo">${md[1] ? `<span>${md[0]} ${md[1]}</span>` : ''}${det || fanBtns.length ? `<span>🌀 ${esc(det ? FAN[st.fan] : (st.fanName || 'Kipas'))}</span>` : ''}${st.sleep ? '<span>🌙 Tidur</span>' : ''}${timerLeft()}</div>`;
     }
-    const commit = () => { r.ac = { temp: st.temp, mode: st.mode, fan: st.fan, power: st.power, sleep: st.sleep, fanName: st.fanName }; save(); draw(); };
+    const commit = () => { r.ac = { temp: st.temp, mode: st.mode, fan: st.fan, power: st.power, sleep: st.sleep, fanName: st.fanName, timer: st.timer, timerAt: st.timerAt, timerHours: st.timerHours }; save(); draw(); };
+    clearInterval(acPanel.tick); acPanel.tick = setInterval(() => { if (!document.getElementById('acd')) clearInterval(acPanel.tick); else if (st.timerAt) draw(); }, 30000);
     const gen = (cmd, el) => { send(['AC', 38000, det.P.encode(st, cmd)], el); commit(); };
     const btn = (i, el) => { if (i >= 0) { send(r.buttons[i].s, el); return true; } return false; };
     function bind() {
@@ -392,6 +402,21 @@
         st.fanIdx = ((st.fanIdx == null ? -1 : st.fanIdx) + 1) % fanBtns.length; const i = fanBtns[st.fanIdx]; btn(i, el); st.fanName = pretty(r.buttons[i].n).replace(/^fan\s*/i, '') || 'Kipas'; commit();
       });
       on('acs', el => { if (det) gen(7, el); else btn(swingI, el); });
+      on('act', el => {
+        const setT = h => { st.timer = h; st.timerHours = h || null; st.timerAt = h ? Date.now() + h * 3600000 : null; };
+        if (det) {
+          options(st.power ? 'Matikan aircond selepas…' : 'Hidupkan aircond selepas…', [
+            ...(st.timerAt ? [{ label: '✖ Batal pemasa', danger: true, fn: () => { setT(0); gen(0, el); toast('Pemasa dibatalkan'); } }] : []),
+            ...det.P.timerHours.map(h => ({ label: `⏲ ${h < 1 ? '30 minit' : (h % 1 ? Math.floor(h) + ' jam 30 minit' : h + ' jam')}`, fn: () => { setT(h); gen(5, el); toast(`Pemasa ${h} jam ditetapkan`); } })),
+          ]);
+          return;
+        }
+        if (timerBtns.length === 1) { btn(timerBtns[0], el); toast('Butang pemasa dihantar — tekan lagi untuk tukar tempoh pada aircond'); return; }
+        options('Pemasa', timerBtns.map(i => ({ label: '⏲ ' + pretty(r.buttons[i].n), fn: () => {
+          btn(i, el); const m = r.buttons[i].n.match(/(\d+(?:\.\d+)?)\s*h/i);
+          if (m) { setT(+m[1]); commit(); } else if (/off|cancel|batal/i.test(r.buttons[i].n)) { setT(0); commit(); }
+        } })));
+      });
       on('acsl', el => { st.sleep = !st.sleep; if (det) gen(5, el); else { btn(sleepI, el); commit(); } });
     }
     return { html, bind };
