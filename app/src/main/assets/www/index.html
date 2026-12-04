@@ -79,6 +79,37 @@ label.f{display:block;font-weight:600;margin:12px 0 6px}
 .actemp small{font-size:28px;font-weight:600;vertical-align:top;margin-left:2px}
 .acinfo{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;font-size:15px;font-weight:600}
 details summary{cursor:pointer}
+.welcome{position:fixed;inset:0;z-index:60;background:radial-gradient(circle at 50% 20%,#14b8a6 0%,#0f766e 45%,#0b3b3a 100%);color:#fff;overflow:auto;animation:wlfade .4s ease}
+.welcome.out{opacity:0;transform:scale(1.04);transition:all .35s ease}
+.wl-in{max-width:480px;margin:0 auto;padding:max(36px,env(safe-area-inset-top)) 20px 30px;text-align:center}
+.wl-logo{animation:wlpop .7s cubic-bezier(.2,1.4,.4,1) both}
+.wl-logo .wv{fill:none;stroke:#99f6e4;stroke-width:5;stroke-linecap:round;opacity:0;animation:wlwave 1.6s ease-in-out infinite}
+.wl-logo .w1{animation-delay:0s}.wl-logo .w2{animation-delay:.25s}.wl-logo .w3{animation-delay:.5s}
+.wl-t{font-size:34px;margin:6px 0 2px;letter-spacing:.02em;animation:wlup .6s .2s both}
+.wl-s{margin:0 0 14px;opacity:.9;animation:wlup .6s .35s both}
+.wl-chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-bottom:18px;animation:wlup .6s .5s both}
+.wl-chips span{background:#ffffff22;border:1px solid #ffffff33;border-radius:20px;padding:5px 11px;font-size:14px}
+.wl-card{background:#ffffff14;border:1px solid #ffffff2e;border-radius:20px;padding:14px;text-align:left;backdrop-filter:blur(6px);animation:wlup .6s .6s both}
+.wl-h{font-weight:700;margin-bottom:8px}
+.wl-row{display:flex;gap:12px;align-items:center;padding:12px 6px;border-top:1px solid #ffffff22;opacity:0;animation:wlrow .45s ease both;cursor:pointer}
+.wl-ic{font-size:26px}
+.wl-d{font-size:14px;opacity:.9;margin-top:4px}
+.wl-st{white-space:nowrap}
+.wl-b{display:inline-block;border-radius:20px;padding:4px 10px;font-size:13px;font-weight:700;animation:wlpop .4s both}
+.wl-b.ok{background:#dcfce7;color:#166534}.wl-b.no{background:#fee2e2;color:#991b1b}.wl-b.warn{background:#fef3c7;color:#92400e}
+.spin{display:inline-block;width:18px;height:18px;border:3px solid #ffffff55;border-top-color:#fff;border-radius:50%;animation:wlspin .8s linear infinite}
+.wl-sum{margin-top:10px;background:#ffffff1c;border-radius:14px;padding:12px;font-size:15px;animation:wlup .5s both}
+.wl-score{font-size:20px;font-weight:800;margin-bottom:4px}
+.wl-hint{font-size:12px;opacity:.75;margin-top:6px}
+.wl-go{margin-top:18px;width:100%;border:0;border-radius:16px;padding:16px;font-size:18px;font-weight:800;background:#fff;color:#0f766e;box-shadow:0 8px 20px #0004;transition:opacity .2s}
+.wl-go[disabled]{opacity:.55}
+.wl-again{margin-top:10px;background:none;border:0;color:#fff;opacity:.85;font-size:15px}
+@keyframes wlfade{from{opacity:0}}
+@keyframes wlpop{from{opacity:0;transform:scale(.6)}}
+@keyframes wlup{from{opacity:0;transform:translateY(14px)}}
+@keyframes wlrow{from{opacity:0;transform:translateX(-16px)}to{opacity:1}}
+@keyframes wlwave{0%,100%{opacity:0}40%,60%{opacity:1}}
+@keyframes wlspin{to{transform:rotate(360deg)}}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#111c;color:#fff;padding:10px 16px;border-radius:22px;font-size:14px;z-index:50;max-width:90vw;text-align:center;pointer-events:none;opacity:0;transition:opacity .2s}
 .toast.show{opacity:1}
 .sheet-bg{position:fixed;inset:0;background:#0007;z-index:40;display:flex;align-items:flex-end;justify-content:center}

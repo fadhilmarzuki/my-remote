@@ -4,6 +4,10 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.net.NetworkCapabilities;
+import java.util.concurrent.CountDownLatch;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -253,6 +257,57 @@ public class MainActivity extends Activity {
                     }
                     o.put("ok", true);
                     o.put("hubs", new JSONArray(found));
+                } catch (Exception e) {
+                    try { o.put("ok", false); o.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) { }
+                }
+                callback(id, o);
+            });
+        }
+
+        /** Imbas keupayaan telefon: IR, Bluetooth remote (HID), WiFi. Keputusan ke __httpCb(id, {...}). */
+        @JavascriptInterface
+        public void capabilities(String id) {
+            pool.execute(() -> {
+                JSONObject o = new JSONObject();
+                try {
+                    o.put("model", Build.MANUFACTURER + " " + Build.MODEL);
+                    o.put("android", Build.VERSION.RELEASE);
+                    o.put("ir", hasIrEmitter());
+                    o.put("irFreq", getCarrierFrequencies());
+                    BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                    final BluetoothAdapter ad = bm == null ? null : bm.getAdapter();
+                    o.put("bt", ad != null);
+                    boolean btOn = false;
+                    try { btOn = ad != null && ad.isEnabled(); } catch (Exception ignored) { }
+                    o.put("btOn", btOn);
+                    Object hid = false;
+                    if (ad != null) {
+                        try {
+                            final CountDownLatch latch = new CountDownLatch(1);
+                            final boolean[] ok = {false};
+                            boolean req = ad.getProfileProxy(MainActivity.this, new BluetoothProfile.ServiceListener() {
+                                @Override public void onServiceConnected(int profile, BluetoothProfile proxy) {
+                                    ok[0] = true;
+                                    try { ad.closeProfileProxy(profile, proxy); } catch (Exception ignored) { }
+                                    latch.countDown();
+                                }
+                                @Override public void onServiceDisconnected(int profile) { }
+                            }, BluetoothProfile.HID_DEVICE);
+                            if (req) latch.await(2500, TimeUnit.MILLISECONDS);
+                            hid = ok[0] ? (Object) true : (req && !btOn ? JSONObject.NULL : (Object) false);
+                        } catch (SecurityException se) { hid = JSONObject.NULL; }
+                    }
+                    o.put("btHid", hid);
+                    boolean wifi = false;
+                    try {
+                        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                        NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+                        wifi = nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                    } catch (Exception ignored) { }
+                    o.put("wifi", wifi);
+                    String ip = wifiIp();
+                    o.put("ip", ip == null ? JSONObject.NULL : ip);
+                    o.put("ok", true);
                 } catch (Exception e) {
                     try { o.put("ok", false); o.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) { }
                 }

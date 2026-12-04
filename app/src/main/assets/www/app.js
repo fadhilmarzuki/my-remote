@@ -128,6 +128,7 @@
   function rerender() { const [fn, args] = stack[stack.length - 1]; fn(...args); }
   function goBack() {
     if (closeSheet()) return true;
+    if (document.getElementById('welcome')) return true;
     if (stack.length <= 1) return false;
     stopAuto(); stack.pop(); const [fn, args] = stack[stack.length - 1]; fn(...args); syncBack(); return true;
   }
@@ -179,6 +180,7 @@
   function viewHome() {
     setTitle('My Remote');
     menuFn = () => options('Menu', [
+      { label: '🔎 Semak keupayaan telefon', fn: () => showWelcome(true) },
       { label: '📡 Hub IR (WiFi)', fn: () => go(viewHub) },
       { label: '💾 Sandaran & pulih', fn: () => go(viewBackup) },
       { label: '⚙️ Tetapan', fn: () => go(viewSettings) },
@@ -807,6 +809,79 @@
     if (BR) { try { btState = JSON.parse(BR.btStatus()); } catch (e) { } drawBtStatus(r); BR.btInit(); }
   }
 
+  // ---------- Skrin selamat datang & imbas keupayaan ----------
+  function scanCaps() {
+    return new Promise(res => {
+      if (BR && BR.capabilities) { const id = 'c' + (++hseq); pend[id] = res; BR.capabilities(id); }
+      else setTimeout(() => res({ ok: true, demo: true, model: 'Pelayar web', android: '-', ir: false, bt: false, btHid: false, wifi: true }), 600);
+    });
+  }
+  function showWelcome(again) {
+    const el = document.createElement('div'); el.className = 'welcome'; el.id = 'welcome';
+    el.innerHTML = `<div class="wl-in">
+      <div class="wl-logo"><svg viewBox="0 0 120 120" width="120" height="120" aria-hidden="true">
+        <path class="wv w3" d="M30 38 q30 -26 60 0" /><path class="wv w2" d="M40 46 q20 -16 40 0" /><path class="wv w1" d="M49 53 q11 -8 22 0" />
+        <rect x="40" y="58" width="40" height="56" rx="10" fill="#fff"/><circle cx="60" cy="70" r="6" fill="#ef4444"/>
+        <rect x="47" y="82" width="10" height="7" rx="2" fill="#0f766e"/><rect x="63" y="82" width="10" height="7" rx="2" fill="#0f766e"/>
+        <rect x="47" y="94" width="10" height="7" rx="2" fill="#0f766e"/><rect x="63" y="94" width="10" height="7" rx="2" fill="#0f766e"/></svg></div>
+      <h1 class="wl-t">My Remote</h1>
+      <p class="wl-s">Satu telefon, semua alat kawalan</p>
+      <div class="wl-chips"><span>📺 TV</span><span>❄️ Aircond</span><span>🌀 Kipas</span><span>💡 Lampu</span><span>📡 Dekoder</span></div>
+      <div class="wl-card"><div class="wl-h" id="wlh">🔎 Mengimbas telefon anda…</div><div id="wlrows"></div><div id="wlsum"></div></div>
+      <button class="wl-go" id="wlgo" disabled>Sila tunggu…</button>
+      <button class="wl-again" id="wlre" hidden>↻ Imbas semula</button>
+    </div>`;
+    document.body.appendChild(el);
+    const ROWS = [
+      ['ir', '📡', 'Pemancar IR (IR blaster)'],
+      ['bt', '🎮', 'Remote Bluetooth'],
+      ['wifi', '📶', 'WiFi untuk Hub IR'],
+    ];
+    const rowsEl = el.querySelector('#wlrows');
+    rowsEl.innerHTML = ROWS.map(([k, ic, t], i) => `<div class="wl-row" data-k="${k}" style="animation-delay:${0.35 + i * 0.45}s"><span class="wl-ic">${ic}</span><div class="grow"><b>${t}</b><div class="wl-d" hidden></div></div><span class="wl-st"><i class="spin"></i></span></div>`).join('');
+    const t0 = Date.now();
+    const run = async () => {
+      el.querySelector('#wlgo').disabled = true; el.querySelector('#wlgo').textContent = 'Sila tunggu…'; el.querySelector('#wlre').hidden = true;
+      el.querySelector('#wlsum').innerHTML = ''; el.querySelector('#wlh').textContent = '🔎 Mengimbas telefon anda…';
+      rowsEl.querySelectorAll('.wl-st').forEach(s => s.innerHTML = '<i class="spin"></i>');
+      const caps = await scanCaps();
+      const wait = Math.max(0, 3000 - (Date.now() - t0));
+      await new Promise(r => setTimeout(r, again ? Math.min(wait, 1200) : wait));
+      const R = {
+        ir: caps.ir ? ['ok', 'Boleh', `Telefon ini boleh kawal TV, aircond, kipas, lampu dan dekoder secara terus. ${caps.irFreq && caps.irFreq !== 'tiada' ? 'Julat: ' + caps.irFreq : ''}`]
+          : ['no', 'Tiada', 'Telefon ini tiada IR blaster. Anda masih boleh kawal peranti IR melalui Hub IR (ESP32) pada WiFi rumah.'],
+        bt: caps.btHid === true ? ['ok', 'Boleh', 'Telefon ini boleh menjadi remote dan papan kekunci Bluetooth untuk Android TV / TV box.']
+          : caps.btHid === null ? ['warn', 'Semak', 'Hidupkan Bluetooth dan imbas semula untuk pastikan sokongan remote Bluetooth.']
+            : ['no', 'Tidak', caps.bt ? 'Bluetooth ada, tetapi pengeluar telefon ini tidak membenarkan mod remote Bluetooth (HID).' : 'Telefon ini tiada Bluetooth.'],
+        wifi: caps.wifi ? ['ok', 'Sedia', `Disambung ke WiFi${caps.ip ? ' (' + caps.ip + ')' : ''}. Hub IR boleh digunakan bila ada.`]
+          : ['warn', 'Tiada WiFi', 'Sambung ke WiFi rumah jika mahu guna Hub IR (rakam remote & kawal dari bilik lain).'],
+      };
+      const rows = [...rowsEl.querySelectorAll('.wl-row')];
+      for (let i = 0; i < rows.length; i++) {
+        const k = rows[i].dataset.k, [cls, lab, det] = R[k];
+        await new Promise(r => setTimeout(r, 250));
+        rows[i].querySelector('.wl-st').innerHTML = `<span class="wl-b ${cls}">${cls === 'ok' ? '✓' : cls === 'no' ? '✗' : '!'} ${lab}</span>`;
+        rows[i].querySelector('.wl-d').textContent = det;
+        rows[i].onclick = () => { const d = rows[i].querySelector('.wl-d'); d.hidden = !d.hidden; };
+        if (cls !== 'ok' || i === 0) rows[i].querySelector('.wl-d').hidden = false;
+      }
+      const n = ['ir', 'bt', 'wifi'].filter(k => R[k][0] === 'ok').length;
+      el.querySelector('#wlh').innerHTML = `${caps.demo ? '🧪 Mod demo' : '✅ Imbasan selesai'} <span class="muted" style="color:#ffffffb0;font-weight:400">· ${esc(caps.model || '')}${caps.android && caps.android !== '-' ? ' · Android ' + esc(caps.android) : ''}</span>`;
+      const tip = caps.ir ? '👉 Tekan <b>＋ Tambah alat</b>, pilih jenis peranti dan jenama, kemudian uji isyarat.'
+        : caps.btHid === true ? '👉 Untuk TV box / Android TV, pilih <b>Remote Bluetooth</b>. Untuk aircond & TV biasa, anda perlukan <b>Hub IR</b>.'
+          : '👉 Untuk kawal peranti IR, sediakan <b>Hub IR</b> (ESP32) — panduan ada di menu ⋮ → Hub IR.';
+      el.querySelector('#wlsum').innerHTML = `<div class="wl-sum"><div class="wl-score">${n}/3 fungsi tersedia</div>${tip}<div class="wl-hint">Tekan setiap baris untuk butiran.</div></div>`;
+      store.caps = { ir: caps.ir, btHid: caps.btHid, wifi: caps.wifi, at: Date.now() };
+      const go = el.querySelector('#wlgo'); go.disabled = false; go.textContent = again ? 'Tutup' : 'Mula guna →';
+      el.querySelector('#wlre').hidden = false;
+      vibrate();
+    };
+    el.querySelector('#wlgo').onclick = () => { store.onboarded = true; save(); el.classList.add('out'); setTimeout(() => { el.remove(); rerender(); }, 350); };
+    el.querySelector('#wlre').onclick = run;
+    run();
+  }
+  window.__welcomeOpen = () => !!document.getElementById('welcome');
+
   // ---------- Sandaran ----------
   function viewBackup() {
     setTitle('Sandaran & pulih'); menuFn = null;
@@ -854,4 +929,5 @@
 
   // Mula
   go(viewHome);
+  if (!store.onboarded) showWelcome(false);
 })();
