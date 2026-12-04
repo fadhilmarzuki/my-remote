@@ -19,7 +19,7 @@ jobs:
           node-version: 20
 
       - name: Ujian pengekod IR
-        run: node tools/test-encoders.mjs
+        run: node tools/test-encoders.mjs && node tools/test-ac.mjs
 
       - uses: actions/setup-java@v4
         with:

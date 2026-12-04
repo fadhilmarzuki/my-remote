@@ -103,6 +103,8 @@
     ['timer', /^(timer)$/, '⏲', 'Pemasa'],
     ['sleep', /^(sleep|night)$/, '🌙', 'Tidur'],
     ['play', /^(play|play ?\/ ?pause|pause)$/, '⏯', ''],
+    ['bright_up', /^(brighter|bright(ness)? ?(\+|up)|light ?\+|dim ?up|lighter)$/, '☀️', 'Cerah +'],
+    ['bright_dn', /^(dimmer|darker|bright(ness)? ?(-|down|dn)|light ?-|dim ?(down|dn)?)$/, '🔅', 'Cerah −'],
   ];
   function canon(n) {
     const s = String(n).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
@@ -314,11 +316,93 @@
   const findRemote = id => store.remotes.find(r => r.id === id);
   let editMode = false;
 
+
+  // ---------- Panel aircond ----------
+  function acPanel(r, used, key) {
+    const det = ACEngine.detectProtocol(r.buttons);
+    const tm = det ? null : ACEngine.tempMap(r.buttons);
+    const st = Object.assign({ temp: 24, mode: 'cool', fan: 'auto', power: true, sleep: false }, r.ac || {});
+    const MODE = { cool: ['❄️', 'Sejuk'], dry: ['💧', 'Kering'], fan: ['🌀', 'Kipas'], auto: ['♻️', 'Auto'], heat: ['☀️', 'Panas'], any: ['❄️', ''] };
+    const FAN = { auto: 'Auto', low: 'Rendah', med: 'Sederhana', high: 'Tinggi' };
+    const nm = i => r.buttons[i].n.toLowerCase().replace(/_/g, ' ');
+    const findAll = rx => r.buttons.map((b, i) => i).filter(i => rx.test(nm(i)) && !ACEngine.parseTempName(r.buttons[i].n));
+    // butang asal untuk fungsi yang tiada penjana
+    const pwI = ['power', 'on', 'off'].map(c => r.buttons.findIndex(b => canon(b.n) === c));
+    const modeBtns = findAll(/^mode\b|^(cool|cold|dry|heat|auto|fan only)( mode)?$|^mode (cool|cold|dry|fan|heat|auto)/);
+    const fanBtns = findAll(/^fan\b|^speed|fan (auto|max|med|low|hi|lo|high)|^wind/).filter(i => !modeBtns.includes(i));
+    const swingI = r.buttons.findIndex(b => /swing|blade|louver|osc|flap|vane/i.test(b.n));
+    const sleepI = r.buttons.findIndex(b => /^sleep( on| off)?$/i.test(b.n.replace(/_/g, ' ')) || canon(b.n) === 'sleep');
+    const tUp = r.buttons.findIndex(b => canon(b.n) === 'temp_up'), tDn = r.buttons.findIndex(b => canon(b.n) === 'temp_dn');
+    let tmodes = tm ? Object.keys(tm) : [];
+    const temps = () => { const m = tm[tmodes.includes(st.mode) ? st.mode : tmodes[0]]; return Object.keys(m).map(Number).sort((a, b) => a - b); };
+    const knownTemp = !!(det || tm);
+    const mk = (id, ic, lab, cls) => `<button class="key round ${cls || ''}" id="${id}"><span class="i">${ic}</span>${lab ? `<span>${lab}</span>` : ''}</button>`;
+    const canMode = det || (tm && tmodes.length > 1) || modeBtns.length;
+    const canFan = det || fanBtns.length;
+    const canSwing = det || swingI >= 0, canSleep = det || sleepI >= 0;
+    const canTemp = knownTemp || tUp >= 0 || tDn >= 0;
+    let html = `<div class="acdisp ${st.power ? '' : 'off'}" id="acd"></div>
+      <div class="rrow">${canTemp ? mk('acm', '−', '', 'big') : '<span></span>'}${mk('acp', '⏻', '', 'big pw')}${canTemp ? mk('aca', '+', '', 'big') : '<span></span>'}</div>
+      <div class="keys k4">${canMode ? mk('acmo', '⚙️', 'Mod') : ''}${canFan ? mk('acf', '🌀', 'Kipas') : ''}${canSwing ? mk('acs', '↕️', 'Ayun') : ''}${canSleep ? mk('acsl', '🌙', 'Tidur') : ''}</div>`;
+    const rest = r.buttons.map((b, i) => i);
+    html += `<details class="card" style="margin-top:4px"><summary><b>Butang asal remote (${rest.length})</b> <span class="muted">— rakaman keadaan tetap</span></summary><div class="keys" style="margin-top:12px">${rest.map(i => key(i)).join('')}</div></details>`;
+    if (det) html += `<p class="muted" style="text-align:center">🎛 Isyarat dijana mengikut protokol ${esc(det.P.name)}</p>`;
+    else if (tm) html += `<p class="muted" style="text-align:center">🎛 Suhu dipilih daripada butang suhu remote</p>`;
+    function draw() {
+      const d = $('#acd'); if (!d) return;
+      const md = MODE[st.mode] || MODE.cool;
+      d.className = 'acdisp' + (st.power ? '' : ' off');
+      d.innerHTML = `<div class="acstate">${st.power ? 'HIDUP' : 'MATI'}${det ? '' : ' <span style="opacity:.7">(anggaran)</span>'}</div>
+        <div class="actemp">${knownTemp ? st.temp : '—'}<small>°C</small></div>
+        <div class="acinfo">${md[1] ? `<span>${md[0]} ${md[1]}</span>` : ''}${det || fanBtns.length ? `<span>🌀 ${esc(det ? FAN[st.fan] : (st.fanName || 'Kipas'))}</span>` : ''}${st.sleep ? '<span>🌙 Tidur</span>' : ''}</div>`;
+    }
+    const commit = () => { r.ac = { temp: st.temp, mode: st.mode, fan: st.fan, power: st.power, sleep: st.sleep, fanName: st.fanName }; save(); draw(); };
+    const gen = (cmd, el) => { send(['AC', 38000, det.P.encode(st, cmd)], el); commit(); };
+    const btn = (i, el) => { if (i >= 0) { send(r.buttons[i].s, el); return true; } return false; };
+    function bind() {
+      draw();
+      const on = (id, f) => { const e = document.getElementById(id); if (e) e.onclick = () => f(e); };
+      on('acp', el => {
+        if (det) { st.power = !st.power; gen(1, el); return; }
+        const [p, o, f] = pwI;
+        if (p >= 0) btn(p, el); else if (st.power && f >= 0) btn(f, el); else if (o >= 0) btn(o, el);
+        st.power = !st.power; commit();
+      });
+      const stepT = (dir, el) => {
+        if (!st.power) { st.power = true; }
+        if (det) { st.temp = Math.max(det.P.min, Math.min(det.P.max, st.temp + dir)); gen(2, el); return; }
+        if (tm) {
+          const ts = temps(); let i = ts.indexOf(st.temp);
+          if (i < 0) i = ts.findIndex(t => t >= st.temp); if (i < 0) i = ts.length - 1;
+          i = Math.max(0, Math.min(ts.length - 1, i + (ts.includes(st.temp) ? dir : 0)));
+          st.temp = ts[i]; const m = tm[tmodes.includes(st.mode) ? st.mode : tmodes[0]];
+          btn(m[st.temp], el); commit(); return;
+        }
+        btn(dir > 0 ? tUp : tDn, el); commit();
+      };
+      on('aca', el => stepT(1, el)); on('acm', el => stepT(-1, el));
+      on('acmo', el => {
+        if (det) { const ms = det.P.modes.map(m => m[0]); st.mode = ms[(ms.indexOf(st.mode) + 1) % ms.length]; gen(6, el); return; }
+        if (tm && tmodes.length > 1) { st.mode = tmodes[(tmodes.indexOf(st.mode) + 1) % tmodes.length]; stepT(0, el); return; }
+        st.modeIdx = ((st.modeIdx || 0) + 1) % modeBtns.length; const i = modeBtns[st.modeIdx];
+        btn(i, el); const n = nm(i); st.mode = /dry/.test(n) ? 'dry' : /fan/.test(n) ? 'fan' : /heat|hot/.test(n) ? 'heat' : /auto|smart/.test(n) ? 'auto' : 'cool'; commit();
+      });
+      on('acf', el => {
+        if (det) { const fs = det.P.fans.map(f => f[0]); st.fan = fs[(fs.indexOf(st.fan) + 1) % fs.length]; gen(0x11, el); return; }
+        st.fanIdx = ((st.fanIdx == null ? -1 : st.fanIdx) + 1) % fanBtns.length; const i = fanBtns[st.fanIdx]; btn(i, el); st.fanName = pretty(r.buttons[i].n).replace(/^fan\s*/i, '') || 'Kipas'; commit();
+      });
+      on('acs', el => { if (det) gen(7, el); else btn(swingI, el); });
+      on('acsl', el => { st.sleep = !st.sleep; if (det) gen(5, el); else { btn(sleepI, el); commit(); } });
+    }
+    return { html, bind };
+  }
+
   function viewRemote(id) {
     const r = findRemote(id); if (!r) return home();
     setTitle(r.name);
     menuFn = () => options(r.name, [
       { label: editMode ? '✓ Selesai edit butang' : '✎ Edit butang', fn: () => { editMode = !editMode; rerender(); } },
+      { label: r.view === 'buttons' ? '🎛 Paparan panel' : '🔢 Paparan semua butang', fn: () => { r.view = r.view === 'buttons' ? '' : 'buttons'; save(); rerender(); } },
       { label: '＋ Tambah butang baharu', fn: () => addButton(r) },
       { label: '🎙 Rakam butang berturut-turut (Hub)', fn: () => go(viewLearnBatch, r.id, r.tpl || tplFor(r.cat), 0) },
       { label: '✏️ Namakan semula alat', fn: () => ask('Nama alat kawalan', r.name, v => { r.name = v; save(); rerender(); }) },
@@ -334,37 +418,58 @@
       const lab = (extra != null ? extra : pretty(b.n));
       return `<button class="key ${cls || ''} ${editMode ? 'edit' : ''} ${c === 'power' || c === 'off' || c === 'on' ? 'power' : ''}" data-i="${i}">${ic}${lab ? `<span>${esc(lab)}</span>` : ''}</button>`;
     };
+    const tabs = (list, cur) => `<div class="rtabs">${list.map(([k, l]) => `<button data-rt="${k}" class="${k === cur ? 'act' : ''}">${l}</button>`).join('')}</div>`;
     let h = '';
     if (editMode) h += `<div class="hint">Mod edit: tekan mana-mana butang untuk tetapkan isyarat, namakan semula atau padam. <a href="#" id="done">Selesai</a></div>`;
-    // Kuasa
-    const pw = ['power', 'on', 'off'].map(by).filter(i => i >= 0);
-    if (pw.length) h += `<div class="sect"><div class="keys">${pw.map(i => key(i)).join('')}</div></div>`;
-    // Suhu (aircond)
-    const tu = by('temp_up'), td = by('temp_dn');
-    if (tu >= 0 || td >= 0) h += `<div class="sect"><h3>Suhu</h3><div class="keys" style="grid-template-columns:1fr 1fr">${key(td, 'Suhu −')}${key(tu, 'Suhu +')}</div></div>`;
-    // D-pad
-    const dp = ['up', 'down', 'left', 'right', 'ok'].map(c => r.buttons.findIndex((b, j) => !used.has(j) && canon(b.n) === c));
-    if (dp.filter(i => i >= 0).length >= 4) {
-      const [u, d, l, rr, ok] = ['up', 'down', 'left', 'right', 'ok'].map(by);
-      h += `<div class="sect"><div class="dpad"><span></span>${key(u, '')}<span></span>${key(l, '')}${key(ok, 'OK', 'ok')}${key(rr, '')}<span></span>${key(d, '')}<span></span></div></div>`;
+    const isAc = r.cat === 'acs' && r.view !== 'buttons';
+    let acCtl = null;
+    if (isAc) { const o = acPanel(r, used, key); h += o.html; acCtl = o; }
+    else if (r.view !== 'buttons' && r.buttons.length) {
+      // ---- Panel umum (TV, dekoder, TV box, kipas, lampu, dll.) ----
+      const pw = by('power'), on = by('on'), off = by('off');
+      const mu = by('mute');
+      const left = (() => { for (const c of ['input', 'home', 'menu']) { const i = by(c); if (i >= 0) return i; } return -1; })();
+      const top = [left, pw >= 0 ? pw : on, mu];
+      if (top.some(i => i >= 0)) h += `<div class="rrow">${key(top[0], null, 'round')}${top[1] >= 0 ? key(top[1], '', 'round big pw') : '<span></span>'}${key(top[2], '', 'round')}</div>`;
+      const onoff = [pw >= 0 ? on : -1, off].filter(i => i >= 0 && !(i === on && pw < 0));
+      if (onoff.length) h += `<div class="rrow2">${onoff.map(i => key(i, null, 'wide')).join('')}</div>`;
+      const vu = by('vol_up'), vd = by('vol_dn'), cu = by('ch_up'), cd = by('ch_dn');
+      const tu = by('temp_up'), td = by('temp_dn'), bu = by('bright_up'), bd = by('bright_dn');
+      const pill = (u, d, label) => (u >= 0 || d >= 0) ? `<div class="vpill">${key(u, '+', 'pk')}<div class="pl">${label}</div>${key(d, '−', 'pk')}</div>` : '<span></span>';
+      const mid = (() => { for (const c of ['menu', 'home', 'back', 'fan', 'swing', 'mode']) { const i = by(c); if (i >= 0) return i; } return -1; })();
+      if (vu >= 0 || vd >= 0 || cu >= 0 || cd >= 0 || tu >= 0 || bu >= 0)
+        h += `<div class="rrow">${pill(vu >= 0 || vd >= 0 ? vu : bu, vu >= 0 || vd >= 0 ? vd : bd, vu >= 0 || vd >= 0 ? 'Volume' : 'Cerah')}${key(mid, null, 'round')}${pill(cu >= 0 || cd >= 0 ? cu : tu, cu >= 0 || cd >= 0 ? cd : td, cu >= 0 || cd >= 0 ? 'Channel' : 'Suhu')}</div>`;
+      else if (mid >= 0) used.delete(mid);
+      const feat = ['fan', 'swing', 'mode', 'timer', 'sleep'].map(by).filter(i => i >= 0);
+      if (feat.length) h += `<div class="keys k4">${feat.map(i => key(i, null, 'round')).join('')}</div>`;
+      // tab: 123 / Menu / Lain-lain
+      const has = c => r.buttons.some((b, j) => !used.has(j) && canon(b.n) === c);
+      const hasNum = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0].filter(n => has('n' + n)).length >= 6;
+      const hasNav = ['up', 'down', 'left', 'right', 'ok'].filter(has).length >= 3;
+      let numHtml = '', navHtml = '';
+      if (hasNum) { const ni = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => by('n' + n)); const z = by('n0'); numHtml = `<div class="keys">${ni.map(i => key(i, null, 'round')).join('')}<span></span>${key(z, null, 'round')}<span></span></div>`; }
+      if (hasNav) {
+        const [u, d, l, rr, ok] = ['up', 'down', 'left', 'right', 'ok'].map(by);
+        const extra = ['back', 'home', 'menu', 'input'].map(by).filter(i => i >= 0);
+        navHtml = `<div class="dpad">${'<span></span>'}${key(u, '')}<span></span>${key(l, '')}${key(ok, 'OK', 'ok')}${key(rr, '')}<span></span>${key(d, '')}<span></span></div>${extra.length ? `<div class="keys" style="margin-top:12px">${extra.map(i => key(i)).join('')}</div>` : ''}`;
+      }
+      const rest = r.buttons.map((b, i) => i).filter(i => !used.has(i));
+      const restHtml = rest.length ? `<div class="keys">${rest.map(i => key(i)).join('')}</div>` : '<p class="muted">Tiada butang lain.</p>';
+      const tl = []; if (hasNum) tl.push(['num', '123']); if (hasNav) tl.push(['nav', 'Menu']); if (rest.length) tl.push(['rest', tl.length ? `Lain-lain (${rest.length})` : `Butang (${rest.length})`]);
+      if (tl.length) {
+        let cur = r.tab && tl.some(t => t[0] === r.tab) ? r.tab : (hasNav ? 'nav' : tl[0][0]);
+        if (tl.length > 1) h += tabs(tl, cur);
+        h += `<div class="rtab" data-p="num" ${cur === 'num' ? '' : 'hidden'}>${numHtml}</div><div class="rtab" data-p="nav" ${cur === 'nav' ? '' : 'hidden'}>${navHtml}</div><div class="rtab" data-p="rest" ${cur === 'rest' ? '' : 'hidden'}>${restHtml}</div>`;
+      }
+    } else if (r.buttons.length) {
+      h += `<div class="keys">${r.buttons.map((b, i) => key(i)).join('')}</div>`;
     }
-    // Vol & Ch
-    const vu = by('vol_up'), vd = by('vol_dn'), mu = by('mute'), cu = by('ch_up'), cd = by('ch_dn');
-    if (vu >= 0 || cu >= 0) h += `<div class="sect"><div class="keys">${key(vu, 'Vol +')}${key(mu, 'Senyap')}${key(cu, 'Ch +')}${key(vd, 'Vol −')}<span></span>${key(cd, 'Ch −')}</div></div>`;
-    else if (mu >= 0) used.delete(mu);
-    // Nombor
-    const nums = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map(n => r.buttons.findIndex((b, j) => !used.has(j) && canon(b.n) === 'n' + n));
-    if (nums.filter(i => i >= 0).length >= 8) {
-      const ni = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => by('n' + n)); const z = by('n0');
-      h += `<div class="sect"><h3>Nombor</h3><div class="keys">${ni.map(i => key(i)).join('')}<span></span>${key(z)}<span></span></div></div>`;
-    }
-    // Lain-lain
-    const rest = r.buttons.map((b, i) => i).filter(i => !used.has(i));
-    if (rest.length) h += `<div class="sect"><h3>${pw.length || tu >= 0 || vu >= 0 ? 'Butang lain' : 'Butang'}</h3><div class="keys">${rest.map(i => key(i)).join('')}</div></div>`;
     if (!r.buttons.length) h += `<div class="empty"><div class="ic">🎙️</div><p>Belum ada butang. Rakam butang dari remote asal menggunakan Hub IR.</p><button class="btn pri" id="recb">Mula rakam butang</button></div>`;
     if (editMode || !r.buttons.length) h += `<button class="btn block" id="addb" style="margin-top:6px">＋ Tambah butang baharu</button>`;
-    h += `<p class="muted" style="margin-top:18px">${esc(r.brand)} · ${esc(r.model || '')} · ${r.buttons.length} butang<br>Tekan lama butang untuk edit.</p>`;
+    h += `<p class="muted" style="margin-top:18px;text-align:center">${esc(r.brand)} · ${esc(r.model || '')} · ${r.buttons.length} butang · tekan lama butang untuk edit</p>`;
     V.innerHTML = `<div class="remote">${h}</div>`;
+    V.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => { r.tab = b.dataset.rt; save(); V.querySelectorAll('[data-rt]').forEach(x => x.classList.toggle('act', x === b)); V.querySelectorAll('.rtab').forEach(p => p.hidden = p.dataset.p !== r.tab); });
+    if (acCtl) acCtl.bind();
     V.querySelectorAll('.key[data-i]').forEach(el => {
       const i = +el.dataset.i; let lp = null, long = false;
       el.addEventListener('touchstart', () => { long = false; lp = setTimeout(() => { long = true; vibrate(); keyMenu(r, i); }, 550); }, { passive: true });

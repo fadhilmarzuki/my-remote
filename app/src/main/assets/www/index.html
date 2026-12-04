@@ -57,6 +57,28 @@ label.f{display:block;font-weight:600;margin:12px 0 6px}
 .dpad .key{min-height:0}
 .dpad .ok{border-radius:50%;background:var(--priSoft)}
 .pill{display:flex;flex-direction:column;gap:8px}
+.rrow{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;align-items:center;justify-items:center}
+.rrow2{display:flex;gap:10px}.rrow2 .key{flex:1}
+.key.round{border-radius:50%;width:76px;height:76px;min-height:0;padding:4px;box-shadow:0 3px 10px rgba(0,0,0,.08);font-size:13px}
+.keys .key.round{justify-self:center}
+.key.round.big{width:92px;height:92px;font-size:30px}
+.key.round.big .i{font-size:34px}
+.key.pw,.key.round.pw{background:#dc2626;color:#fff;border-color:#dc2626}
+.key.pw:active,.key.pw.flash{background:#991b1b}
+.vpill{display:flex;flex-direction:column;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:46px;width:84px;padding:6px 0;box-shadow:0 3px 10px rgba(0,0,0,.08)}
+.vpill .key{border:0;background:transparent;font-size:30px;min-height:56px;width:72px;border-radius:40px;box-shadow:none}
+.vpill .pl{font-size:13px;font-weight:600;color:var(--mute);padding:4px 0}
+.rtabs{display:flex;justify-content:space-around;border-bottom:1px solid var(--line);margin-top:6px}
+.rtabs button{background:none;border:0;padding:12px 8px;font-size:17px;color:var(--ink);border-bottom:3px solid transparent}
+.rtabs button.act{color:var(--pri);border-bottom-color:var(--pri);font-weight:700}
+.rtab[hidden]{display:none}
+.acdisp{background:linear-gradient(160deg,#0f766e,#14b8a6);color:#fff;border-radius:26px;padding:22px 16px;text-align:center;box-shadow:0 8px 24px rgba(15,118,110,.3)}
+.acdisp.off{background:linear-gradient(160deg,#475569,#94a3b8);box-shadow:none}
+.acstate{font-size:13px;font-weight:700;letter-spacing:.1em}
+.actemp{font-size:84px;font-weight:800;line-height:1.05}
+.actemp small{font-size:28px;font-weight:600;vertical-align:top;margin-left:2px}
+.acinfo{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;font-size:15px;font-weight:600}
+details summary{cursor:pointer}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#111c;color:#fff;padding:10px 16px;border-radius:22px;font-size:14px;z-index:50;max-width:90vw;text-align:center;pointer-events:none;opacity:0;transition:opacity .2s}
 .toast.show{opacity:1}
 .sheet-bg{position:fixed;inset:0;background:#0007;z-index:40;display:flex;align-items:flex-end;justify-content:center}
@@ -83,6 +105,7 @@ label.f{display:block;font-weight:600;margin:12px 0 6px}
 <main id="view"></main>
 <div id="toast" class="toast"></div>
 <script src="ir.js"></script>
+<script src="ac.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
