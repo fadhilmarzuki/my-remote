@@ -32,7 +32,7 @@
 #define FW_VERSION "1.0"
 const uint16_t RECV_PIN = 14;
 const uint16_t SEND_PIN = 4;
-const uint8_t BOOT_PIN = 0;
+const uint8_t HUB_RESET_PIN = 0;
 const uint16_t CAPTURE_BUFFER = 1024;   // cukup untuk isyarat aircond panjang
 const uint8_t CAPTURE_TIMEOUT_MS = 50;  // jurang antara bingkai aircond
 
@@ -171,7 +171,7 @@ void startAP() {
 
 void setup() {
   Serial.begin(115200);
-  pinMode(BOOT_PIN, INPUT_PULLUP);
+  pinMode(HUB_RESET_PIN, INPUT_PULLUP);
   prefs.begin("hub", false);
   irsend.begin();
   String ssid = prefs.getString("ssid", "");
@@ -209,7 +209,7 @@ uint32_t bootPressed = 0;
 void loop() {
   server.handleClient();
   // Tekan BOOT 3 saat -> padam WiFi
-  if (digitalRead(BOOT_PIN) == LOW) {
+  if (digitalRead(HUB_RESET_PIN) == LOW) {
     if (!bootPressed) bootPressed = millis();
     else if (millis() - bootPressed > 3000) { prefs.clear(); Serial.println("Tetapan WiFi dipadam"); delay(300); ESP.restart(); }
   } else bootPressed = 0;
